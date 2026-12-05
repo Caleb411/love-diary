@@ -784,13 +784,12 @@
             <input id="apiKey" type="password" autocomplete="off" placeholder="sk-…" />
           </div>
           <div class="weave-field">
-            <label for="apiBase">接口地址（默认官方；跨域失败时可改成本地代理）</label>
+            <label for="apiBase">接口地址（默认官方即可）</label>
             <input id="apiBase" type="url" placeholder="https://api.deepseek.com" />
           </div>
           <p class="weave-hint">
             Key 获取：<a href="https://platform.deepseek.com/api_keys" target="_blank" rel="noopener">platform.deepseek.com</a>
-            · 若浏览器跨域拦截，本机运行 <code>ai_proxy.py</code>，把地址改成
-            <code>http://127.0.0.1:8765</code>
+            · Key 仅保存在本机浏览器，不会上传
           </p>
           <div class="weave-actions">
             <button class="btn btn-sm" type="button" id="saveKeyBtn">保存</button>
@@ -1225,9 +1224,7 @@
           }),
         });
       } catch (e) {
-        const err = new Error(
-          "网络或跨域失败。可本机运行 ai_proxy.py，把接口地址改为 http://127.0.0.1:8765"
-        );
+        const err = new Error("网络请求失败，请检查网络后重试");
         err.code = "NETWORK";
         throw err;
       }

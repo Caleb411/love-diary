@@ -29,7 +29,7 @@ Windows 也可在本目录右键「通过 Live Server 打开」（需 VS Code / 
 3. 选文体 → **织一篇**
 4. 可点 **生成分享卡片**，预览后下载 PNG（含日期、相爱天数、正文）
 
-若浏览器报跨域/网络失败：双击 `启动AI代理.bat`（或 `.venv\Scripts\python.exe ai_proxy.py`），把接口地址改成 `http://127.0.0.1:8765` 后再试。也可点「复制提示词」粘贴到 DeepSeek 网页版。
+若网络失败，可点「复制提示词」粘贴到 DeepSeek 网页版手动生成。
 
 ## 目录结构
 
@@ -38,9 +38,7 @@ love-diary/
 ├── index.html           # 整站页面（单文件，含样式与数据）
 ├── 打开网页.bat         # Windows 一键用浏览器打开
 ├── 同步小米笔记.bat     # 从本地小米笔记一键同步日记
-├── 启动AI代理.bat       # 本地 CORS 代理（织成今日跨域时用）
 ├── sync_from_mi_notes.py
-├── ai_proxy.py
 ├── SOURCE.md            # 项目原始数据（恋爱日记 Markdown）
 └── README.md
 ```
