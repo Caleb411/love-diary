@@ -1,4 +1,4 @@
-# 恋爱日记 · 陈霖 & 文文
+# 恋爱日记
 
 一份基于约会记录做成的静态纪念小站：首屏情书风、相爱天数统计、可筛选/搜索的时间线。
 
@@ -11,13 +11,24 @@
 
 Windows 也可在本目录右键「通过 Live Server 打开」（需 VS Code / Cursor 插件）。
 
+## 从本地小米笔记同步
+
+本机需已安装小米电脑端笔记（数据在 `%LOCALAPPDATA%\MI\XiaoaiAgent\miclaw.sqlite`），且笔记标题为「恋爱日记」。
+
+- **一键：** 双击 `同步小米笔记.bat`
+- **命令行：** `.venv\Scripts\python.exe sync_from_mi_notes.py`
+
+会更新 `SOURCE.md` 与 `index.html` 中的 `diaries`。已有条目的标签会尽量保留；新条目按关键词自动打标签。固定纪念日文案在 `sync_from_mi_notes.py` 的 `SPECIAL_LABEL` 里维护。
+
 ## 目录结构
 
 ```
 love-diary/
-├── index.html      # 整站页面（单文件，含样式与数据）
-├── 打开网页.bat    # Windows 一键用浏览器打开
-├── SOURCE.md       # 项目原始数据（恋爱日记 Markdown）
+├── index.html           # 整站页面（单文件，含样式与数据）
+├── 打开网页.bat         # Windows 一键用浏览器打开
+├── 同步小米笔记.bat     # 从本地小米笔记一键同步日记
+├── sync_from_mi_notes.py
+├── SOURCE.md            # 项目原始数据（恋爱日记 Markdown）
 └── README.md
 ```
 
@@ -25,11 +36,12 @@ love-diary/
 
 本站是纯静态页，**发布根目录就是本文件夹**，入口为 `index.html`。
 
-1. 把本目录推送到 GitHub 仓库  
-2. 仓库 **Settings → Pages**  
-3. Source 选 `Deploy from a branch`  
-4. Branch 选 `main`，文件夹选 `/ (root)`  
-5. 保存后等待 1～2 分钟，访问：  
+1. 把本目录推送到 GitHub 仓库
+2. 仓库 **Settings → Pages**
+3. Source 选 `Deploy from a branch`
+4. Branch 选 `main`，文件夹选 `/ (root)`
+5. 保存后等待 1～2 分钟，访问：
+
    `https://<用户名>.github.io/<仓库名>/`
 
 若仓库名是 `username.github.io`，则直接访问 `https://username.github.io/`。
@@ -47,4 +59,4 @@ love-diary/
 
 - 无需构建、无后端依赖  
 - 字体通过 Google Fonts 加载，首次打开需联网  
-- 相爱天数按本地日期自动计算  
+- 相爱天数按本地日期自动计算
