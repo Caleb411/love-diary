@@ -798,39 +798,81 @@
     .photo-wall {
       display: grid;
       grid-template-columns: repeat(3, 1fr);
-      gap: 0.85rem;
+      gap: 1.45rem 1.2rem;
+      align-items: start;
+      padding: 0.35rem 0.15rem 0.9rem;
     }
 
     @media (max-width: 720px) {
       .photo-wall {
         grid-template-columns: repeat(2, 1fr);
-        gap: 0.6rem;
+        gap: 1.05rem 0.8rem;
       }
     }
 
     .photo-tile {
       appearance: none;
       border: 0;
-      padding: 0;
+      padding: 0.58rem 0.58rem 0.82rem;
+      background: #fffdfb;
+      cursor: pointer;
+      position: relative;
+      overflow: visible;
+      box-shadow:
+        0 10px 22px rgba(90, 48, 56, 0.12),
+        0 1px 0 rgba(255, 255, 255, 0.8) inset;
+      transform: rotate(var(--tilt, 0deg));
+      transform-origin: center 70%;
+      transition: transform 0.28s ease, box-shadow 0.28s ease;
+    }
+
+    .photo-tile:nth-child(3n + 1) { --tilt: -1.7deg; }
+    .photo-tile:nth-child(3n + 2) { --tilt: 1.35deg; }
+    .photo-tile:nth-child(3n) { --tilt: -0.7deg; }
+
+    @media (max-width: 720px) {
+      .photo-tile {
+        padding: 0.42rem 0.42rem 0.68rem;
+      }
+
+      .photo-tile:nth-child(3n + 1),
+      .photo-tile:nth-child(3n + 2),
+      .photo-tile:nth-child(3n) {
+        --tilt: 0deg;
+      }
+
+      .photo-tile:nth-child(2n + 1) { --tilt: -1.15deg; }
+      .photo-tile:nth-child(2n) { --tilt: 1.15deg; }
+    }
+
+    .photo-tile:hover,
+    .photo-tile:focus-visible {
+      transform: rotate(0deg) translateY(-6px);
+      box-shadow:
+        0 16px 30px rgba(90, 48, 56, 0.16),
+        0 1px 0 rgba(255, 255, 255, 0.8) inset;
+      z-index: 2;
+    }
+
+    .photo-frame {
+      display: block;
+      position: relative;
+      overflow: hidden;
       background:
         radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.55), transparent 42%),
         linear-gradient(135deg, #f8c9cf, #f0d4c4);
-      cursor: pointer;
-      position: relative;
-      overflow: hidden;
-      aspect-ratio: 4 / 3;
-      box-shadow: var(--shadow-soft);
     }
 
     .photo-tile img {
       width: 100%;
-      height: 100%;
-      object-fit: cover;
+      height: auto;
+      aspect-ratio: 4 / 3;
+      object-fit: contain;
       display: block;
       background:
         radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.55), transparent 42%),
         linear-gradient(135deg, #f8c9cf, #f0d4c4);
-      transition: transform 0.45s ease, opacity 0.25s ease;
+      transition: opacity 0.25s ease;
     }
 
     .photo-tile img.is-placeholder {
@@ -838,20 +880,45 @@
       opacity: 0.96;
     }
 
-    .photo-tile:hover img,
-    .photo-tile:focus-visible img {
-      transform: scale(1.04);
-    }
-
     .photo-tile .live-badge {
       position: absolute;
-      right: 0.45rem;
-      bottom: 0.45rem;
+      right: 0.4rem;
+      bottom: 0.4rem;
       font-size: 0.68rem;
       letter-spacing: 0.08em;
       color: #fff;
       background: rgba(58, 42, 44, 0.55);
       padding: 0.18rem 0.42rem;
+    }
+
+    .photo-caption {
+      display: block;
+      padding: 0.58rem 0.15rem 0.05rem;
+      text-align: center;
+    }
+
+    .photo-date:empty {
+      display: none;
+    }
+
+    .photo-date {
+      display: block;
+      color: var(--ink-soft);
+      font-size: 0.74rem;
+      letter-spacing: 0.1em;
+    }
+
+    .photo-place {
+      display: block;
+      margin-top: 0.16rem;
+      color: var(--rose-deep);
+      font-size: 0.8rem;
+      letter-spacing: 0.04em;
+      line-height: 1.45;
+    }
+
+    .photo-place:empty {
+      display: none;
     }
 
     .photo-empty {
@@ -1011,7 +1078,7 @@
     <section id="photos" aria-label="照片墙">
       <div class="section-head">
         <h2>光影收藏</h2>
-        <p>把那些想反复看的瞬间，轻轻排成一面墙</p>
+        <p>把那些想反复看的瞬间，轻轻贴成一本拍立得</p>
       </div>
       <div class="photo-lock" id="photoLock">
         <p>照片已加密。输入口令后，才能看见我们的相册。</p>
@@ -2115,6 +2182,19 @@
       return String(takenAt).replace(/-/g, ".").slice(0, 16);
     }
 
+    function formatPhotoDay(takenAt) {
+      if (!takenAt) return "";
+      return String(takenAt).replace(/-/g, ".").slice(0, 10);
+    }
+
+    function photoPlaceText(photo) {
+      return photo && photo.place ? String(photo.place).trim() : "";
+    }
+
+    function photoCaptionLabel(photo) {
+      return [formatPhotoDay(photo.takenAt), photoPlaceText(photo)].filter(Boolean).join(" · ");
+    }
+
     async function renderPhotoWall() {
       const wall = document.getElementById("photoWall");
       const empty = document.getElementById("photoEmpty");
@@ -2132,20 +2212,38 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "photo-tile";
-        btn.setAttribute("aria-label", "查看照片 " + (i + 1));
+        const caption = photoCaptionLabel(photo);
+        btn.setAttribute("aria-label", caption ? "查看照片 " + caption : "查看照片 " + (i + 1));
+        const frame = document.createElement("span");
+        frame.className = "photo-frame";
         const img = document.createElement("img");
-        img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
+        img.alt = caption || "恋爱照片";
         img.loading = "eager";
         img.decoding = "async";
         img.src = PHOTO_PLACEHOLDER;
         img.classList.add("is-placeholder");
-        btn.appendChild(img);
+        if (photo.width && photo.height) {
+          img.style.aspectRatio = photo.width + " / " + photo.height;
+        }
+        frame.appendChild(img);
         if (photo.live) {
           const badge = document.createElement("span");
           badge.className = "live-badge";
           badge.textContent = "实况";
-          btn.appendChild(badge);
+          frame.appendChild(badge);
         }
+        const meta = document.createElement("span");
+        meta.className = "photo-caption";
+        const dateEl = document.createElement("span");
+        dateEl.className = "photo-date";
+        dateEl.textContent = formatPhotoDay(photo.takenAt);
+        const placeEl = document.createElement("span");
+        placeEl.className = "photo-place";
+        placeEl.textContent = photoPlaceText(photo);
+        meta.appendChild(dateEl);
+        meta.appendChild(placeEl);
+        btn.appendChild(frame);
+        btn.appendChild(meta);
         btn.addEventListener("click", () => openPhotoLightbox(i));
         wall.appendChild(btn);
         tiles.push({ img, photo });
@@ -2214,10 +2312,10 @@
       liveBtn.disabled = false;
       liveBtn.textContent = "播放实况";
       hideLiveProgress();
-      img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
+      img.alt = photoCaptionLabel(photo) || "恋爱照片";
       document.getElementById("photoLbMeta").textContent =
         (photoState.index + 1) + " / " + photos.length +
-        (photo.takenAt ? " · " + formatPhotoDate(photo.takenAt) : "");
+        (photoCaptionLabel(photo) ? " · " + photoCaptionLabel(photo) : "");
       const thumbUrl = photoState.urls.get(photo.id + ":thumb");
       if (thumbUrl) {
         img.src = thumbUrl;

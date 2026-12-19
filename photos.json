@@ -32,7 +32,8 @@
         "file": "86556460220165.live.bin",
         "iv": "ncRn20TxjFPmz+Aq"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     },
     {
       "id": "228964379738054",
@@ -54,7 +55,8 @@
         "file": "228964379738054.live.bin",
         "iv": "Nv8SwFBmDBV2DWCI"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     },
     {
       "id": "123817726849710",
@@ -76,7 +78,8 @@
         "file": "123817726849710.live.bin",
         "iv": "QJYORdue5chOFr/k"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     },
     {
       "id": "361426195440259",
@@ -98,7 +101,8 @@
         "file": "361426195440259.live.bin",
         "iv": "VifBvYRHJsnGbqiS"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     },
     {
       "id": "977602119385944",
@@ -120,7 +124,8 @@
         "file": "977602119385944.live.bin",
         "iv": "yL0LRLePxP5uPDaz"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     },
     {
       "id": "139646810274412",
@@ -142,7 +147,8 @@
         "file": "139646810274412.live.bin",
         "iv": "V/OLTSJZnYH6sMjw"
       },
-      "videoCodec": "avc1-960"
+      "videoCodec": "avc1-960",
+      "place": "无锡 · 奥体中心"
     }
   ]
 }

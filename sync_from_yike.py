@@ -8,11 +8,13 @@ import base64
 import getpass
 import io
 import json
+import math
 import os
 import shutil
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -39,6 +41,14 @@ FULL_MAX = 1600
 JPEG_QUALITY_THUMB = 82
 JPEG_QUALITY_FULL = 86
 LIVE_VIDEO_CODEC = "avc1-960"
+GEO_UA = "love-diary-sync/1.0 (https://github.com/Caleb411/love-diary)"
+PLACE_CLUSTER_METERS = 180
+ROAD_SUFFIXES = ("路", "街", "道", "巷", "弄", "大道", "大街")
+SPOT_SHORTEN = (
+    ("奥林匹克体育中心体育场", "奥体中心"),
+    ("奥林匹克体育中心", "奥体中心"),
+    ("体育中心体育场", "体育中心"),
+)
 
 
 def b64e(data: bytes) -> str:
@@ -132,6 +142,226 @@ def encrypt_bytes(key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
 
 def decrypt_bytes(key: bytes, iv: bytes, cipher: bytes) -> bytes:
     return AESGCM(key).decrypt(iv, cipher, None)
+
+
+def _ratio(value: object) -> float:
+    try:
+        return float(value)  # type: ignore[arg-type]
+    except (TypeError, ValueError):
+        return float(value.numerator) / float(value.denominator)  # type: ignore[attr-defined]
+
+
+def _dms_to_deg(dms: object, ref: object) -> float | None:
+    try:
+        degrees, minutes, seconds = (_ratio(part) for part in dms)  # type: ignore[misc]
+    except (TypeError, ValueError):
+        return None
+    value = degrees + minutes / 60 + seconds / 3600
+    if str(ref or "").upper() in {"S", "W"}:
+        value = -value
+    return value
+
+
+def extract_gps(img: Image.Image) -> tuple[float, float] | None:
+    try:
+        exif = img.getexif()
+        gps = exif.get_ifd(0x8825) if exif else None
+    except Exception:
+        return None
+    if not gps or 2 not in gps or 4 not in gps:
+        return None
+    lat = _dms_to_deg(gps.get(2), gps.get(1, "N"))
+    lon = _dms_to_deg(gps.get(4), gps.get(3, "E"))
+    if lat is None or lon is None:
+        return None
+    if not (-90 <= lat <= 90 and -180 <= lon <= 180):
+        return None
+    if abs(lat) < 0.0001 and abs(lon) < 0.0001:
+        return None
+    return lat, lon
+
+
+def haversine_meters(a: tuple[float, float], b: tuple[float, float]) -> float:
+    lat1, lon1 = map(math.radians, a)
+    lat2, lon2 = map(math.radians, b)
+    dlat = lat2 - lat1
+    dlon = lon2 - lon1
+    h = math.sin(dlat / 2) ** 2 + math.cos(lat1) * math.cos(lat2) * math.sin(dlon / 2) ** 2
+    return 6371000 * 2 * math.asin(min(1, math.sqrt(h)))
+
+
+def geo_json(url: str) -> dict:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": GEO_UA,
+            "Accept": "application/json",
+            "Accept-Language": "zh-CN,zh;q=0.9",
+        },
+    )
+    with urllib.request.urlopen(req, timeout=30) as resp:
+        return json.loads(resp.read().decode("utf-8"))
+
+
+def shorten_city(name: str) -> str:
+    text = (name or "").strip()
+    for suffix in ("市", "地区", "盟"):
+        if text.endswith(suffix) and len(text) > len(suffix):
+            return text[: -len(suffix)]
+    return text
+
+
+def shorten_spot(name: str, city: str) -> str:
+    text = (name or "").strip()
+    city_short = shorten_city(city)
+    for prefix in (city, city_short):
+        if prefix and text.startswith(prefix):
+            text = text[len(prefix) :].lstrip(" ·")
+    for src, dst in SPOT_SHORTEN:
+        text = text.replace(src, dst)
+    return text.strip(" ·")
+
+
+def is_road_name(name: str) -> bool:
+    text = (name or "").strip()
+    return bool(text) and text.endswith(ROAD_SUFFIXES)
+
+
+def parse_place(geo: dict) -> tuple[str, int]:
+    display = str(geo.get("display_name") or "")
+    parts = [part.strip() for part in display.split(",") if part.strip()]
+    addr = geo.get("address") or {}
+    city = ""
+    for part in parts:
+        if part.endswith("市"):
+            city = part
+            break
+    if not city:
+        city = str(addr.get("city") or addr.get("town") or addr.get("county") or "")
+        if city.endswith(("区", "县", "旗")):
+            city = ""
+    city_short = shorten_city(city)
+
+    spot = ""
+    score = 0
+    first = parts[0] if parts else ""
+    named = str(geo.get("name") or "").strip()
+    if named and named not in {city, city_short} and not named.endswith(("省", "市", "区", "县")):
+        spot = named
+        score = 2 if is_road_name(named) else 3
+    elif first and first not in {city, city_short, "中国"} and not first.endswith(("省", "市")):
+        spot = first
+        if first.endswith(("区", "县", "街道", "镇")):
+            score = 1
+        elif is_road_name(first):
+            score = 2
+        else:
+            score = 3
+    elif addr.get("road"):
+        spot = str(addr.get("road"))
+        score = 2
+    elif addr.get("suburb") or addr.get("city_district"):
+        spot = str(addr.get("suburb") or addr.get("city_district"))
+        score = 1
+    elif city_short:
+        spot = ""
+        score = 0
+
+    spot_short = shorten_spot(spot, city)
+    if city_short and spot_short and spot_short != city_short:
+        return f"{city_short} · {spot_short}", score
+    if city_short:
+        return city_short, max(score, 0)
+    if spot_short:
+        return spot_short, score
+    return "", 0
+
+
+_PLACE_CACHE: dict[tuple[str, str], tuple[str, int]] = {}
+_LAST_GEOCODE_AT = 0.0
+
+
+def reverse_geocode(lat: float, lon: float) -> tuple[str, int]:
+    global _LAST_GEOCODE_AT
+    key = (f"{lat:.5f}", f"{lon:.5f}")
+    if key in _PLACE_CACHE:
+        return _PLACE_CACHE[key]
+    wait = 1.1 - (time.monotonic() - _LAST_GEOCODE_AT)
+    if wait > 0:
+        time.sleep(wait)
+    qs = urllib.parse.urlencode(
+        {
+            "lat": f"{lat:.6f}",
+            "lon": f"{lon:.6f}",
+            "format": "jsonv2",
+            "accept-language": "zh-CN",
+            "zoom": "18",
+            "addressdetails": "1",
+        }
+    )
+    place = ("", 0)
+    try:
+        geo = geo_json(f"https://nominatim.openstreetmap.org/reverse?{qs}")
+        place = parse_place(geo)
+    except Exception as exc:
+        print(f"  地点反查失败：{exc}")
+    _LAST_GEOCODE_AT = time.monotonic()
+    _PLACE_CACHE[key] = place
+    return place
+
+
+def photo_day(taken_at: str) -> str:
+    return str(taken_at or "")[:10]
+
+
+def fill_photo_places(photos: list[dict], gps_by_id: dict[str, tuple[float, float]]) -> None:
+    resolved: dict[str, tuple[str, int]] = {}
+    for photo in photos:
+        photo_id = str(photo.get("id") or "")
+        gps = gps_by_id.get(photo_id)
+        if gps:
+            resolved[photo_id] = reverse_geocode(*gps)
+        elif photo.get("place"):
+            resolved[photo_id] = (str(photo.get("place") or ""), 3)
+
+    clusters: list[list[dict]] = []
+    for photo in photos:
+        photo_id = str(photo.get("id") or "")
+        gps = gps_by_id.get(photo_id)
+        day = photo_day(str(photo.get("takenAt") or ""))
+        placed = False
+        if gps and day:
+            for cluster in clusters:
+                for sample in cluster:
+                    sample_gps = gps_by_id.get(str(sample.get("id") or ""))
+                    if (
+                        sample_gps
+                        and photo_day(str(sample.get("takenAt") or "")) == day
+                        and haversine_meters(gps, sample_gps) <= PLACE_CLUSTER_METERS
+                    ):
+                        cluster.append(photo)
+                        placed = True
+                        break
+                if placed:
+                    break
+        if not placed:
+            clusters.append([photo])
+
+    for cluster in clusters:
+        best_place = ""
+        best_score = -1
+        for photo in cluster:
+            place, score = resolved.get(str(photo.get("id") or ""), ("", 0))
+            if place and (score > best_score or (score == best_score and len(place) > len(best_place))):
+                best_place, best_score = place, score
+        for photo in cluster:
+            photo_id = str(photo.get("id") or "")
+            if best_place:
+                photo["place"] = best_place
+            elif photo_id in resolved:
+                photo["place"] = resolved[photo_id][0]
+            else:
+                photo["place"] = str(photo.get("place") or "")
 
 
 def jpeg_bytes(img: Image.Image, max_side: int, quality: int) -> bytes:
@@ -268,7 +498,31 @@ def write_encrypted(path: Path, key: bytes, plaintext: bytes) -> dict:
     return {"file": path.name, "iv": b64e(iv)}
 
 
-def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
+def download_original(item: dict) -> bytes:
+    fsid = str(item.get("fsid"))
+    dlink = item.get("dlink")
+    if not dlink:
+        raise RuntimeError(f"照片 {fsid} 缺少下载地址")
+    extra = item.get("extra_info") or {}
+    print(f"  下载 {extra.get('date_time') or fsid} …")
+    raw = http_get(dlink, timeout=120)
+    if len(raw) < 32:
+        raise RuntimeError(f"照片 {fsid} 下载内容过短")
+    return raw
+
+
+def read_gps_from_bytes(raw: bytes) -> tuple[float, float] | None:
+    try:
+        with Image.open(io.BytesIO(raw)) as img:
+            img.load()
+            return extract_gps(img)
+    except Exception:
+        return None
+
+
+def process_file(
+    item: dict, key: bytes, existing: dict | None
+) -> tuple[dict, tuple[float, float] | None]:
     fsid = str(item.get("fsid"))
     extra = item.get("extra_info") or {}
     live = str(extra.get("is_mp") or "") == "1"
@@ -299,18 +553,20 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
         )
     ):
         print(f"  沿用已加密照片 {fsid}")
-        return existing
+        record = dict(existing)
+        gps = None
+        if not str(record.get("place") or "").strip():
+            try:
+                gps = read_gps_from_bytes(download_original(item))
+            except Exception as exc:
+                print(f"  读取定位失败 {fsid}：{exc}")
+        return record, gps
 
-    dlink = item.get("dlink")
-    if not dlink:
-        raise RuntimeError(f"照片 {fsid} 缺少下载地址")
-    print(f"  下载 {extra.get('date_time') or fsid} …")
-    raw = http_get(dlink, timeout=120)
-    if len(raw) < 32:
-        raise RuntimeError(f"照片 {fsid} 下载内容过短")
+    raw = download_original(item)
 
     with Image.open(io.BytesIO(raw)) as img:
         img.load()
+        gps = extract_gps(img)
         if not width or not height:
             width, height = img.size
         thumb = jpeg_bytes(img, THUMB_MAX, JPEG_QUALITY_THUMB)
@@ -319,6 +575,7 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
     record = {
         "id": fsid,
         "takenAt": taken.replace(":", "-", 2) if taken else "",
+        "place": "",
         "width": width,
         "height": height,
         "live": False,
@@ -339,7 +596,7 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
     elif video_path.exists():
         video_path.unlink()
 
-    return record
+    return record, gps
 
 
 def upgrade_existing_live_videos(meta: dict | None, key: bytes) -> None:
@@ -391,11 +648,20 @@ def sync() -> int:
         check = {"iv": b64e(iv), "data": b64e(cipher)}
 
     photos = []
+    gps_by_id: dict[str, tuple[float, float]] = {}
     keep_ids: set[str] = set()
     for item in files:
         fsid = str(item.get("fsid"))
         keep_ids.add(fsid)
-        photos.append(process_file(item, key, old_photos.get(fsid)))
+        record, gps = process_file(item, key, old_photos.get(fsid))
+        photos.append(record)
+        if gps:
+            gps_by_id[fsid] = gps
+
+    print("正在识别拍摄地点…")
+    fill_photo_places(photos, gps_by_id)
+    place_n = sum(1 for p in photos if p.get("place"))
+    print(f"已写入地点 {place_n}/{len(photos)} 张")
 
     cleanup_removed(keep_ids)
 
