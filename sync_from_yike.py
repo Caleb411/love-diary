@@ -18,12 +18,20 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+import zipfile
 from pathlib import Path
 
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
 from PIL import Image, ImageOps
+
+try:
+    from pillow_heif import register_heif_opener
+
+    register_heif_opener()
+except ImportError:
+    register_heif_opener = None
 
 ROOT = Path(__file__).resolve().parent
 PHOTOS_DIR = ROOT / "photos"
@@ -43,6 +51,8 @@ JPEG_QUALITY_FULL = 86
 LIVE_VIDEO_CODEC = "avc1-960"
 GEO_UA = "love-diary-sync/1.0 (https://github.com/Caleb411/love-diary)"
 PLACE_CLUSTER_METERS = 180
+IMAGE_SUFFIXES = {".jpg", ".jpeg", ".png", ".webp", ".heic", ".heif"}
+VIDEO_SUFFIXES = {".mov", ".mp4", ".m4v"}
 ROAD_SUFFIXES = ("路", "街", "道", "巷", "弄", "大道", "大街")
 SPOT_SHORTEN = (
     ("奥林匹克体育中心体育场", "奥体中心"),
@@ -431,6 +441,61 @@ def transcode_live_video(video: bytes) -> bytes:
         return dst.read_bytes()
 
 
+def source_path(item: dict | None) -> str:
+    return str((item or {}).get("path") or "")
+
+
+def is_livp_source(raw: bytes, item: dict | None = None) -> bool:
+    if source_path(item).lower().endswith(".livp"):
+        return True
+    return raw[:2] == b"PK" and zipfile.is_zipfile(io.BytesIO(raw))
+
+
+def unpack_source(raw: bytes, item: dict | None = None) -> tuple[bytes, bytes | None]:
+    if not is_livp_source(raw, item):
+        return raw, None
+    try:
+        archive = zipfile.ZipFile(io.BytesIO(raw))
+    except zipfile.BadZipFile as exc:
+        raise RuntimeError("实况包无法打开") from exc
+    still = None
+    video = None
+    with archive:
+        for name in archive.namelist():
+            if name.endswith("/"):
+                continue
+            suffix = Path(name).suffix.lower()
+            data = archive.read(name)
+            if still is None and (suffix in IMAGE_SUFFIXES or name.lower().endswith(".heic")):
+                still = data
+            elif video is None and suffix in VIDEO_SUFFIXES:
+                video = data
+    if not still:
+        raise RuntimeError("实况包里没有照片")
+    return still, video
+
+
+def open_still_image(raw: bytes) -> Image.Image:
+    try:
+        img = Image.open(io.BytesIO(raw))
+        img.load()
+        return img
+    except Exception as exc:
+        if raw[4:12] in {b"ftypheic", b"ftypheif", b"ftypmif1", b"ftypmsf1"} and register_heif_opener is None:
+            raise RuntimeError("需要 pillow-heif 才能读取 HEIC 照片，请重新运行 同步一刻相册.bat") from exc
+        raise
+
+
+def is_live_source(item: dict, extra: dict) -> bool:
+    path = source_path(item).lower()
+    name = Path(path).name
+    return (
+        str(extra.get("is_mp") or "") == "1"
+        or path.endswith(".livp")
+        or name.startswith("mvimg")
+    )
+
+
 def extract_motion_video(raw: bytes, extra: dict) -> bytes | None:
     offset = extra.get("mpv_offset")
     size = extra.get("mpv_size")
@@ -511,10 +576,10 @@ def download_original(item: dict) -> bytes:
     return raw
 
 
-def read_gps_from_bytes(raw: bytes) -> tuple[float, float] | None:
+def read_gps_from_bytes(raw: bytes, item: dict | None = None) -> tuple[float, float] | None:
     try:
-        with Image.open(io.BytesIO(raw)) as img:
-            img.load()
+        still, _video = unpack_source(raw, item)
+        with open_still_image(still) as img:
             return extract_gps(img)
     except Exception:
         return None
@@ -525,7 +590,7 @@ def process_file(
 ) -> tuple[dict, tuple[float, float] | None]:
     fsid = str(item.get("fsid"))
     extra = item.get("extra_info") or {}
-    live = str(extra.get("is_mp") or "") == "1"
+    live = is_live_source(item, extra)
     taken = extra.get("date_time") or ""
     width = int(extra.get("width") or 0)
     height = int(extra.get("height") or 0)
@@ -557,18 +622,18 @@ def process_file(
         gps = None
         if not str(record.get("place") or "").strip():
             try:
-                gps = read_gps_from_bytes(download_original(item))
+                gps = read_gps_from_bytes(download_original(item), item)
             except Exception as exc:
                 print(f"  读取定位失败 {fsid}：{exc}")
         return record, gps
 
     raw = download_original(item)
+    still, packed_video = unpack_source(raw, item)
 
-    with Image.open(io.BytesIO(raw)) as img:
-        img.load()
+    with open_still_image(still) as img:
         gps = extract_gps(img)
-        if not width or not height:
-            width, height = img.size
+        display = ImageOps.exif_transpose(img)
+        width, height = display.size
         thumb = jpeg_bytes(img, THUMB_MAX, JPEG_QUALITY_THUMB)
         full = jpeg_bytes(img, FULL_MAX, JPEG_QUALITY_FULL)
 
@@ -585,14 +650,13 @@ def process_file(
         "full": write_encrypted(full_path, key, full),
     }
 
-    if live:
+    video = packed_video
+    if video is None and live:
         video = extract_motion_video(raw, extra)
-        if video:
-            record["live"] = True
-            record["videoCodec"] = LIVE_VIDEO_CODEC
-            record["video"] = write_encrypted(video_path, key, transcode_live_video(video))
-        elif video_path.exists():
-            video_path.unlink()
+    if video:
+        record["live"] = True
+        record["videoCodec"] = LIVE_VIDEO_CODEC
+        record["video"] = write_encrypted(video_path, key, transcode_live_video(video))
     elif video_path.exists():
         video_path.unlink()
 

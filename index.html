@@ -796,23 +796,34 @@
     }
 
     .photo-wall {
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      gap: 1.45rem 1.2rem;
-      align-items: start;
+      display: flex;
+      align-items: flex-start;
+      gap: 1.2rem;
       padding: 0.35rem 0.15rem 0.9rem;
+    }
+
+    .photo-col {
+      flex: 1 1 0;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 1.15rem;
     }
 
     @media (max-width: 720px) {
       .photo-wall {
-        grid-template-columns: repeat(2, 1fr);
-        gap: 1.05rem 0.8rem;
+        gap: 0.8rem;
+      }
+
+      .photo-col {
+        gap: 0.9rem;
       }
     }
 
     .photo-tile {
       appearance: none;
       border: 0;
+      width: 100%;
       padding: 0.58rem 0.58rem 0.82rem;
       background: #fffdfb;
       cursor: pointer;
@@ -826,23 +837,10 @@
       transition: transform 0.28s ease, box-shadow 0.28s ease;
     }
 
-    .photo-tile:nth-child(3n + 1) { --tilt: -1.7deg; }
-    .photo-tile:nth-child(3n + 2) { --tilt: 1.35deg; }
-    .photo-tile:nth-child(3n) { --tilt: -0.7deg; }
-
     @media (max-width: 720px) {
       .photo-tile {
         padding: 0.42rem 0.42rem 0.68rem;
       }
-
-      .photo-tile:nth-child(3n + 1),
-      .photo-tile:nth-child(3n + 2),
-      .photo-tile:nth-child(3n) {
-        --tilt: 0deg;
-      }
-
-      .photo-tile:nth-child(2n + 1) { --tilt: -1.15deg; }
-      .photo-tile:nth-child(2n) { --tilt: 1.15deg; }
     }
 
     .photo-tile:hover,
@@ -1900,6 +1898,11 @@
         closePhotoLightbox();
       }
     });
+    let photoWallResizeTimer = 0;
+    window.addEventListener("resize", () => {
+      clearTimeout(photoWallResizeTimer);
+      photoWallResizeTimer = setTimeout(() => layoutPhotoWall(), 120);
+    });
 
     const PHOTO_PLACEHOLDER =
       "data:image/svg+xml," +
@@ -2195,6 +2198,42 @@
       return [formatPhotoDay(photo.takenAt), photoPlaceText(photo)].filter(Boolean).join(" · ");
     }
 
+    function photoColumnCount() {
+      return window.innerWidth <= 720 ? 2 : 3;
+    }
+
+    function photoTiltForIndex(index) {
+      const mobile = photoColumnCount() === 2;
+      const tilts = mobile ? [-1.15, 1.15] : [-1.7, 1.35, -0.7];
+      return tilts[index % tilts.length] + "deg";
+    }
+
+    function layoutPhotoWall() {
+      const wall = document.getElementById("photoWall");
+      if (!wall || wall.hidden) return;
+      const tiles = Array.from(wall.querySelectorAll(".photo-tile")).sort(
+        (a, b) => Number(a.dataset.photoIndex) - Number(b.dataset.photoIndex)
+      );
+      if (!tiles.length) return;
+      const count = photoColumnCount();
+      wall.innerHTML = "";
+      const cols = [];
+      for (let i = 0; i < count; i++) {
+        const col = document.createElement("div");
+        col.className = "photo-col";
+        wall.appendChild(col);
+        cols.push(col);
+      }
+      tiles.forEach((tile, index) => {
+        tile.style.setProperty("--tilt", photoTiltForIndex(index));
+        let target = 0;
+        for (let c = 1; c < count; c++) {
+          if (cols[c].offsetHeight < cols[target].offsetHeight) target = c;
+        }
+        cols[target].appendChild(tile);
+      });
+    }
+
     async function renderPhotoWall() {
       const wall = document.getElementById("photoWall");
       const empty = document.getElementById("photoEmpty");
@@ -2212,6 +2251,7 @@
         const btn = document.createElement("button");
         btn.type = "button";
         btn.className = "photo-tile";
+        btn.dataset.photoIndex = String(i);
         const caption = photoCaptionLabel(photo);
         btn.setAttribute("aria-label", caption ? "查看照片 " + caption : "查看照片 " + (i + 1));
         const frame = document.createElement("span");
@@ -2248,6 +2288,7 @@
         wall.appendChild(btn);
         tiles.push({ img, photo });
       }
+      layoutPhotoWall();
       await Promise.all(tiles.map(async ({ img, photo }) => {
         try {
           img.src = await getPhotoUrl(photo, "thumb");
@@ -2258,6 +2299,7 @@
           img.alt = "照片加载失败";
         }
       }));
+      layoutPhotoWall();
     }
 
     async function unlockPhotoWall(passphrase, persist) {

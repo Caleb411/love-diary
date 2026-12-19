@@ -12,10 +12,10 @@ if not exist ".venv\Scripts\python.exe" (
   )
 )
 
-".venv\Scripts\python.exe" -c "import PIL, cryptography, imageio_ffmpeg" 1>nul 2>nul
+".venv\Scripts\python.exe" -c "import PIL, cryptography, imageio_ffmpeg, pillow_heif" 1>nul 2>nul
 if errorlevel 1 (
   echo 正在安装同步依赖...
-  ".venv\Scripts\python.exe" -m pip install pillow cryptography imageio-ffmpeg -i https://pypi.tuna.tsinghua.edu.cn/simple
+  ".venv\Scripts\python.exe" -m pip install pillow pillow-heif cryptography imageio-ffmpeg -i https://pypi.tuna.tsinghua.edu.cn/simple
   if errorlevel 1 (
     echo 依赖安装失败
     pause
