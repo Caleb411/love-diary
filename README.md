@@ -1,15 +1,18 @@
 # 恋爱日记
 
-一份基于约会记录做成的静态纪念小站：首屏情书风、相爱天数统计、可筛选/搜索的时间线，以及 AI「织成今日」情书/短诗。
+一份基于约会记录做成的静态纪念小站：首屏情书风、相爱天数统计、加密照片墙、可筛选/搜索的时间线，以及 AI「织成今日」情书/短诗。
 
 **在线访问：** [https://caleb411.github.io/love-diary/](https://caleb411.github.io/love-diary/)  
 **仓库地址：** [https://github.com/Caleb411/love-diary](https://github.com/Caleb411/love-diary)
 
 ## 本地打开
 
-最简单：双击 `index.html`，或双击 `打开网页.bat`，用浏览器打开即可。
+照片墙解密依赖浏览器的安全上下文，请用本地 HTTP 服务打开，不要直接双击 `index.html`。
 
-Windows 也可在本目录右键「通过 Live Server 打开」（需 VS Code / Cursor 插件）。
+- **推荐：** 双击 `打开网页.bat`，会启动 `http://127.0.0.1:8765/` 并打开浏览器
+- 也可在本目录右键「通过 Live Server 打开」（需 VS Code / Cursor 插件）
+
+关闭标题为 `love-diary-server` 的窗口即可停止本地服务。
 
 ## 从本地小米笔记同步
 
@@ -19,6 +22,21 @@ Windows 也可在本目录右键「通过 Live Server 打开」（需 VS Code / 
 - **命令行：** `.venv\Scripts\python.exe sync_from_mi_notes.py`
 
 会更新 `SOURCE.md` 与 `index.html` 中的 `diaries`。已有条目的标签会尽量保留；新条目按关键词自动打标签。固定纪念日文案在 `sync_from_mi_notes.py` 的 `SPECIAL_LABEL` 里维护。
+
+## 从一刻相册同步照片墙
+
+相册来源是一刻相册分享链接。同步脚本会下载照片、生成网页尺寸封面/大图、抽出实况短视频，再用口令加密后写入 `photos/` 与 `photos.json`。
+
+- **一键：** 双击 `同步一刻相册.bat`
+- **命令行：** `.venv\Scripts\python.exe sync_from_yike.py`
+
+首次同步会要求输入并确认口令；之后增量同步需输入同一口令。口令不会写入仓库。页面打开后需输入口令才能解密显示。本次浏览会记住解锁状态，关闭标签页后需重新输入。
+
+相册更新后重新跑一遍同步即可。
+
+### 隐私说明
+
+口令加密能挡住随便点开的访客，但不是真正的访问控制：密文仍随公开站点发布，知道口令的人可以解密，过短的口令也可能被尝试破解。请使用足够长的口令，且不要把口令写进仓库或发给无关的人。
 
 ## AI「织成今日」
 
@@ -36,9 +54,13 @@ Windows 也可在本目录右键「通过 Live Server 打开」（需 VS Code / 
 ```
 love-diary/
 ├── index.html           # 整站页面（单文件，含样式与数据）
-├── 打开网页.bat         # Windows 一键用浏览器打开
+├── 打开网页.bat         # 启动本地 HTTP 服务并打开页面
 ├── 同步小米笔记.bat     # 从本地小米笔记一键同步日记
+├── 同步一刻相册.bat     # 从一刻相册同步并加密照片墙
 ├── sync_from_mi_notes.py
+├── sync_from_yike.py
+├── photos.json          # 加密照片墙元数据（不含口令）
+├── photos/              # 加密后的封面、大图与实况视频
 ├── SOURCE.md            # 项目原始数据（恋爱日记 Markdown）
 └── README.md
 ```
@@ -57,6 +79,8 @@ love-diary/
 
 若仓库名是 `username.github.io`，则直接访问 `https://username.github.io/`。
 
+线上 HTTPS 可直接解密照片墙；本地请继续用 `打开网页.bat`。
+
 ## 自定义
 
 | 想改什么 | 改哪里 |
@@ -64,6 +88,7 @@ love-diary/
 | 标题 / 名字 | `index.html` 里 `.brand`、`.hero-title` |
 | 表白起始日 | 脚本里 `START_DATE`（当前为 `2025-09-13`） |
 | 约会条目 | 脚本里 `diaries` 数组 |
+| 照片墙相册 | `sync_from_yike.py` 的邀请码，或环境变量 `YIKE_INVITE_CODE` |
 | 配色 | `:root` CSS 变量（`--rose`、`--rose-deep` 等） |
 
 ## 说明

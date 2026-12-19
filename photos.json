@@ -1,0 +1,142 @@
+{
+  "album": "恋爱日记",
+  "inviteCode": "qXggqdAZmW",
+  "shareId": "12340266239521561",
+  "kdf": "PBKDF2",
+  "hash": "SHA-256",
+  "iterations": 210000,
+  "cipher": "AES-GCM",
+  "salt": "hhmfdWkpnYvUk+Rcb3HSGg==",
+  "check": {
+    "iv": "0gzjaLlgBLcb8NZK",
+    "data": "8GJ7d+m7V2e6kivS1xiy7ke9qYyFgoipiiiu6qY="
+  },
+  "photos": [
+    {
+      "id": "86556460220165",
+      "takenAt": "2026-11-22 17:27:35",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 9420620,
+      "sourceMtime": 1797667418,
+      "thumb": {
+        "file": "86556460220165.thumb.bin",
+        "iv": "SXuORzrd3dd5vHu3"
+      },
+      "full": {
+        "file": "86556460220165.full.bin",
+        "iv": "SIwlsMvX2h9NyuBI"
+      },
+      "video": {
+        "file": "86556460220165.live.bin",
+        "iv": "/OXuYZraNRV0/ezm"
+      }
+    },
+    {
+      "id": "228964379738054",
+      "takenAt": "2026-11-22 18:28:17",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 9206370,
+      "sourceMtime": 1797652386,
+      "thumb": {
+        "file": "228964379738054.thumb.bin",
+        "iv": "qctgsU95b18fda/I"
+      },
+      "full": {
+        "file": "228964379738054.full.bin",
+        "iv": "OFGc5wF9uDJ3xXj7"
+      },
+      "video": {
+        "file": "228964379738054.live.bin",
+        "iv": "1hJbm3Z7bH8wf/pg"
+      }
+    },
+    {
+      "id": "123817726849710",
+      "takenAt": "2026-11-22 18:41:44",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 8872736,
+      "sourceMtime": 1797666854,
+      "thumb": {
+        "file": "123817726849710.thumb.bin",
+        "iv": "aCTnsvsthuy68A8p"
+      },
+      "full": {
+        "file": "123817726849710.full.bin",
+        "iv": "USZ/NUMOp1ddZxqH"
+      },
+      "video": {
+        "file": "123817726849710.live.bin",
+        "iv": "pnRSGCeFQ/PScgHk"
+      }
+    },
+    {
+      "id": "361426195440259",
+      "takenAt": "2026-11-22 19:41:28",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 7064110,
+      "sourceMtime": 1797667418,
+      "thumb": {
+        "file": "361426195440259.thumb.bin",
+        "iv": "K/FQecPBBQuxAX+2"
+      },
+      "full": {
+        "file": "361426195440259.full.bin",
+        "iv": "vvLcrgUdPbyEreiV"
+      },
+      "video": {
+        "file": "361426195440259.live.bin",
+        "iv": "ujgC6DAUCqHNNNzA"
+      }
+    },
+    {
+      "id": "977602119385944",
+      "takenAt": "2026-11-22 21:08:46",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 9549800,
+      "sourceMtime": 1797666854,
+      "thumb": {
+        "file": "977602119385944.thumb.bin",
+        "iv": "3+42qQHZ1+JzzV+j"
+      },
+      "full": {
+        "file": "977602119385944.full.bin",
+        "iv": "IEEP/ngO4orzvfda"
+      },
+      "video": {
+        "file": "977602119385944.live.bin",
+        "iv": "L0E8r96x+LwbfejT"
+      }
+    },
+    {
+      "id": "139646810274412",
+      "takenAt": "2026-11-22 21:13:30",
+      "width": 4096,
+      "height": 3072,
+      "live": true,
+      "sourceSize": 9359322,
+      "sourceMtime": 1797667418,
+      "thumb": {
+        "file": "139646810274412.thumb.bin",
+        "iv": "shBeDPUXuBpa5xg7"
+      },
+      "full": {
+        "file": "139646810274412.full.bin",
+        "iv": "um5x0M9lAtgFFNo4"
+      },
+      "video": {
+        "file": "139646810274412.live.bin",
+        "iv": "OFklGgMmVsW5nl3T"
+      }
+    }
+  ]
+}

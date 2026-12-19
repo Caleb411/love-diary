@@ -1,0 +1,358 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""从一刻相册分享链接同步照片，压缩后口令加密，供静态页照片墙使用。"""
+
+from __future__ import annotations
+
+import base64
+import getpass
+import io
+import json
+import os
+import sys
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+from cryptography.hazmat.primitives import hashes
+from cryptography.hazmat.primitives.ciphers.aead import AESGCM
+from cryptography.hazmat.primitives.kdf.pbkdf2 import PBKDF2HMAC
+from PIL import Image, ImageOps
+
+ROOT = Path(__file__).resolve().parent
+PHOTOS_DIR = ROOT / "photos"
+META_PATH = ROOT / "photos.json"
+INVITE_CODE = os.environ.get("YIKE_INVITE_CODE", "qXggqdAZmW")
+API_BASE = "https://photo.baidu.com/youai"
+UA = (
+    "Mozilla/5.0 (Windows NT 10.0; Win64; x64) "
+    "AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36"
+)
+KDF_ITERATIONS = 210_000
+CHECK_PLAINTEXT = b"love-diary-ok"
+THUMB_MAX = 800
+FULL_MAX = 1600
+JPEG_QUALITY_THUMB = 82
+JPEG_QUALITY_FULL = 86
+
+
+def b64e(data: bytes) -> str:
+    return base64.b64encode(data).decode("ascii")
+
+
+def b64d(text: str) -> bytes:
+    return base64.b64decode(text.encode("ascii"))
+
+
+def http_get(url: str, timeout: int = 60) -> bytes:
+    req = urllib.request.Request(
+        url,
+        headers={
+            "User-Agent": UA,
+            "Referer": "https://photo.baidu.com/",
+            "Accept": "*/*",
+        },
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            return resp.read()
+    except urllib.error.HTTPError as exc:
+        raise RuntimeError(f"请求失败 {exc.code}: {url}") from exc
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"网络错误：{exc.reason}") from exc
+
+
+def http_json(url: str) -> dict:
+    raw = http_get(url)
+    try:
+        data = json.loads(raw.decode("utf-8"))
+    except json.JSONDecodeError as exc:
+        raise RuntimeError(f"接口返回不是 JSON：{url}") from exc
+    errno = data.get("errno", 0)
+    if errno not in (0, None):
+        raise RuntimeError(f"一刻相册接口错误 errno={errno}：{url}")
+    return data
+
+
+def resolve_share_id(invite_code: str) -> tuple[str, str]:
+    qs = urllib.parse.urlencode({"clienttype": "70", "pcode": invite_code, "web": "1"})
+    data = http_json(f"{API_BASE}/album/v1/querypcode?{qs}")
+    pdata = data.get("pdata") or {}
+    share_id = str(pdata.get("share_id") or "")
+    title = ((pdata.get("album_detail") or {}).get("title")) or "恋爱日记"
+    if not share_id:
+        raise RuntimeError("未能从邀请码解析 share_id，请确认分享仍然有效")
+    return share_id, title
+
+
+def list_share_files(share_id: str) -> list[dict]:
+    files: list[dict] = []
+    cursor = ""
+    while True:
+        params = {
+            "clienttype": "70",
+            "share_id": share_id,
+            "limit": "100",
+        }
+        if cursor:
+            params["cursor"] = cursor
+        qs = urllib.parse.urlencode(params)
+        data = http_json(f"{API_BASE}/share/v2/list?{qs}")
+        batch = data.get("list") or []
+        files.extend(batch)
+        if not data.get("has_more"):
+            break
+        cursor = data.get("cursor") or ""
+        if not cursor:
+            break
+    files.sort(key=lambda item: (item.get("shoot_time") or 0, item.get("fsid") or 0))
+    return files
+
+
+def derive_key(passphrase: str, salt: bytes) -> bytes:
+    kdf = PBKDF2HMAC(
+        algorithm=hashes.SHA256(),
+        length=32,
+        salt=salt,
+        iterations=KDF_ITERATIONS,
+    )
+    return kdf.derive(passphrase.encode("utf-8"))
+
+
+def encrypt_bytes(key: bytes, plaintext: bytes) -> tuple[bytes, bytes]:
+    iv = os.urandom(12)
+    cipher = AESGCM(key).encrypt(iv, plaintext, None)
+    return iv, cipher
+
+
+def decrypt_bytes(key: bytes, iv: bytes, cipher: bytes) -> bytes:
+    return AESGCM(key).decrypt(iv, cipher, None)
+
+
+def jpeg_bytes(img: Image.Image, max_side: int, quality: int) -> bytes:
+    work = ImageOps.exif_transpose(img)
+    if work.mode not in ("RGB", "L"):
+        work = work.convert("RGB")
+    elif work.mode == "L":
+        work = work.convert("RGB")
+    work.thumbnail((max_side, max_side), Image.Resampling.LANCZOS)
+    buf = io.BytesIO()
+    work.save(buf, format="JPEG", quality=quality, optimize=True)
+    return buf.getvalue()
+
+
+def extract_motion_video(raw: bytes, extra: dict) -> bytes | None:
+    offset = extra.get("mpv_offset")
+    size = extra.get("mpv_size")
+    try:
+        offset_i = int(offset) if offset not in (None, "") else -1
+        size_i = int(size) if size not in (None, "") else -1
+    except (TypeError, ValueError):
+        offset_i, size_i = -1, -1
+
+    if offset_i >= 0 and size_i > 0 and offset_i + size_i <= len(raw):
+        chunk = raw[offset_i : offset_i + size_i]
+        if b"ftyp" in chunk[:64]:
+            return chunk
+
+    idx = raw.find(b"ftyp")
+    if idx >= 4:
+        start = idx - 4
+        chunk = raw[start:]
+        if chunk[4:8] == b"ftyp":
+            return chunk
+    return None
+
+
+def ask_passphrase(confirm: bool) -> str:
+    env = os.environ.get("PHOTO_PASSPHRASE", "").strip()
+    if env:
+        return env
+    first = getpass.getpass("请输入照片墙口令（不会显示）：").strip()
+    if not first:
+        raise RuntimeError("口令不能为空")
+    if confirm:
+        second = getpass.getpass("请再次输入口令确认：").strip()
+        if first != second:
+            raise RuntimeError("两次口令不一致")
+    if len(first) < 6:
+        print("提示：口令偏短，建议使用更长的短语。")
+    return first
+
+
+def load_existing_meta() -> dict | None:
+    if not META_PATH.is_file():
+        return None
+    try:
+        return json.loads(META_PATH.read_text(encoding="utf-8"))
+    except json.JSONDecodeError:
+        return None
+
+
+def unlock_existing(meta: dict, passphrase: str) -> bytes:
+    salt = b64d(meta["salt"])
+    key = derive_key(passphrase, salt)
+    check = meta.get("check") or {}
+    try:
+        plain = decrypt_bytes(key, b64d(check["iv"]), b64d(check["data"]))
+    except Exception as exc:
+        raise RuntimeError("口令不正确，无法沿用已有加密照片") from exc
+    if plain != CHECK_PLAINTEXT:
+        raise RuntimeError("口令校验失败")
+    return key
+
+
+def write_encrypted(path: Path, key: bytes, plaintext: bytes) -> dict:
+    iv, cipher = encrypt_bytes(key, plaintext)
+    path.write_bytes(cipher)
+    return {"file": path.name, "iv": b64e(iv)}
+
+
+def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
+    fsid = str(item.get("fsid"))
+    extra = item.get("extra_info") or {}
+    live = str(extra.get("is_mp") or "") == "1"
+    taken = extra.get("date_time") or ""
+    width = int(extra.get("width") or 0)
+    height = int(extra.get("height") or 0)
+    size = int(item.get("size") or 0)
+    mtime = int(item.get("mtime") or 0)
+
+    thumb_name = f"{fsid}.thumb.bin"
+    full_name = f"{fsid}.full.bin"
+    video_name = f"{fsid}.live.bin"
+    thumb_path = PHOTOS_DIR / thumb_name
+    full_path = PHOTOS_DIR / full_name
+    video_path = PHOTOS_DIR / video_name
+
+    if (
+        existing
+        and existing.get("id") == fsid
+        and existing.get("sourceSize") == size
+        and existing.get("sourceMtime") == mtime
+        and thumb_path.is_file()
+        and full_path.is_file()
+        and (not live or video_path.is_file() or existing.get("live") is False)
+    ):
+        print(f"  沿用已加密照片 {fsid}")
+        return existing
+
+    dlink = item.get("dlink")
+    if not dlink:
+        raise RuntimeError(f"照片 {fsid} 缺少下载地址")
+    print(f"  下载 {extra.get('date_time') or fsid} …")
+    raw = http_get(dlink, timeout=120)
+    if len(raw) < 32:
+        raise RuntimeError(f"照片 {fsid} 下载内容过短")
+
+    with Image.open(io.BytesIO(raw)) as img:
+        img.load()
+        if not width or not height:
+            width, height = img.size
+        thumb = jpeg_bytes(img, THUMB_MAX, JPEG_QUALITY_THUMB)
+        full = jpeg_bytes(img, FULL_MAX, JPEG_QUALITY_FULL)
+
+    record = {
+        "id": fsid,
+        "takenAt": taken.replace(":", "-", 2) if taken else "",
+        "width": width,
+        "height": height,
+        "live": False,
+        "sourceSize": size,
+        "sourceMtime": mtime,
+        "thumb": write_encrypted(thumb_path, key, thumb),
+        "full": write_encrypted(full_path, key, full),
+    }
+
+    if live:
+        video = extract_motion_video(raw, extra)
+        if video:
+            record["live"] = True
+            record["video"] = write_encrypted(video_path, key, video)
+        elif video_path.exists():
+            video_path.unlink()
+    elif video_path.exists():
+        video_path.unlink()
+
+    return record
+
+
+def cleanup_removed(keep_ids: set[str]) -> None:
+    if not PHOTOS_DIR.is_dir():
+        return
+    for path in PHOTOS_DIR.glob("*.bin"):
+        fsid = path.name.split(".", 1)[0]
+        if fsid not in keep_ids:
+            path.unlink()
+            print(f"  已移除旧文件 {path.name}")
+
+
+def sync() -> int:
+    print(f"邀请码：{INVITE_CODE}")
+    share_id, title = resolve_share_id(INVITE_CODE)
+    print(f"相册：{title}（share_id={share_id}）")
+    files = list_share_files(share_id)
+    if not files:
+        raise RuntimeError("分享相册里没有照片")
+    print(f"共 {len(files)} 张")
+
+    PHOTOS_DIR.mkdir(exist_ok=True)
+    old_meta = load_existing_meta()
+    old_photos = {
+        str(p.get("id")): p for p in ((old_meta or {}).get("photos") or []) if p.get("id")
+    }
+
+    if old_meta and old_meta.get("salt") and old_meta.get("check"):
+        passphrase = ask_passphrase(confirm=False)
+        key = unlock_existing(old_meta, passphrase)
+        salt = b64d(old_meta["salt"])
+        check = old_meta["check"]
+    else:
+        passphrase = ask_passphrase(confirm=True)
+        salt = os.urandom(16)
+        key = derive_key(passphrase, salt)
+        iv, cipher = encrypt_bytes(key, CHECK_PLAINTEXT)
+        check = {"iv": b64e(iv), "data": b64e(cipher)}
+
+    photos = []
+    keep_ids: set[str] = set()
+    for item in files:
+        fsid = str(item.get("fsid"))
+        keep_ids.add(fsid)
+        photos.append(process_file(item, key, old_photos.get(fsid)))
+
+    cleanup_removed(keep_ids)
+
+    meta = {
+        "album": title,
+        "inviteCode": INVITE_CODE,
+        "shareId": share_id,
+        "kdf": "PBKDF2",
+        "hash": "SHA-256",
+        "iterations": KDF_ITERATIONS,
+        "cipher": "AES-GCM",
+        "salt": b64e(salt),
+        "check": check,
+        "photos": photos,
+    }
+    META_PATH.write_text(
+        json.dumps(meta, ensure_ascii=False, indent=2) + "\n",
+        encoding="utf-8",
+    )
+    live_n = sum(1 for p in photos if p.get("live"))
+    print(f"已写入 {META_PATH.name} 与 photos/（{len(photos)} 张，其中实况 {live_n} 张）")
+    print("口令未写入仓库。请记住口令，打开页面后输入才能查看照片。")
+    return 0
+
+
+def main() -> int:
+    try:
+        return sync()
+    except Exception as exc:
+        print(f"同步失败：{exc}", file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

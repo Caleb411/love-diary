@@ -2,5 +2,9 @@
 Thumbs.db
 node_modules/
 .venv/
+__pycache__/
 *.log
 _*.tmp.md
+photos/_raw/
+photos/_tmp/
+
