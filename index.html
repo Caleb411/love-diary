@@ -1882,6 +1882,7 @@
       urls: new Map(),
       pending: new Map(),
       progress: new Map(),
+      focusId: "",
       touchX: 0,
       touchY: 0,
       swiped: false,
@@ -1954,15 +1955,62 @@
       return out.buffer;
     }
 
-    async function decryptPhotoBytes(key, part, onProgress) {
-      const res = await fetch(photoFileUrl(part));
-      if (!res.ok) throw new Error("无法读取加密照片");
-      const cipher = await readResponseBytes(res, onProgress);
-      return crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: b64ToBytes(part.iv) },
-        key,
-        cipher
-      );
+    const loadQueue = [];
+    let loadRunning = 0;
+    const LOAD_LIMIT = 6;
+
+    function pumpLoadQueue() {
+      loadQueue.sort((a, b) => b.priority - a.priority);
+      while (loadRunning < LOAD_LIMIT && loadQueue.length) {
+        const job = loadQueue.shift();
+        loadRunning += 1;
+        job.task().then(job.resolve, job.reject).finally(() => {
+          loadRunning -= 1;
+          pumpLoadQueue();
+        });
+      }
+    }
+
+    function requestLoad(cacheKey, priority, task) {
+      return new Promise((resolve, reject) => {
+        loadQueue.push({ cacheKey, priority, task, resolve, reject });
+        pumpLoadQueue();
+      });
+    }
+
+    function bumpLoad(cacheKey, priority) {
+      const job = loadQueue.find((item) => item.cacheKey === cacheKey);
+      if (job && priority > job.priority) job.priority = priority;
+    }
+
+    async function fetchPhotoResponse(part) {
+      const url = photoFileUrl(part);
+      if (window.caches) {
+        try {
+          const cache = await caches.open("love-diary-photo-v1");
+          const hit = await cache.match(url);
+          if (hit) return hit;
+          const res = await fetch(url);
+          if (res.ok) {
+            try { await cache.put(url, res.clone()); } catch (_) {}
+          }
+          return res;
+        } catch (_) {}
+      }
+      return fetch(url);
+    }
+
+    async function decryptPhotoBytes(key, part, onProgress, cacheKey, priority) {
+      return requestLoad(cacheKey, priority, async () => {
+        const res = await fetchPhotoResponse(part);
+        if (!res.ok) throw new Error("无法读取加密照片");
+        const cipher = await readResponseBytes(res, onProgress);
+        return crypto.subtle.decrypt(
+          { name: "AES-GCM", iv: b64ToBytes(part.iv) },
+          key,
+          cipher
+        );
+      });
     }
 
     async function verifyPhotoPass(passphrase, meta) {
@@ -1998,18 +2046,28 @@
       for (let i = 0; i < list.length; i++) list[i](ratio);
     }
 
+    function photoLoadPriority(photo, kind) {
+      const focused = photo.id === photoState.focusId;
+      if (kind === "video") return focused ? 7 : 2;
+      if (kind === "full") return focused ? 6 : 1;
+      return 5;
+    }
+
     async function getPhotoUrl(photo, kind, onProgress) {
       const cacheKey = photo.id + ":" + kind;
       if (photoState.urls.has(cacheKey)) return photoState.urls.get(cacheKey);
       watchPhotoProgress(cacheKey, onProgress);
-      if (photoState.pending.has(cacheKey)) return photoState.pending.get(cacheKey);
+      if (photoState.pending.has(cacheKey)) {
+        bumpLoad(cacheKey, photoLoadPriority(photo, kind));
+        return photoState.pending.get(cacheKey);
+      }
       const part = photo[kind];
       if (!part) throw new Error("缺少照片资源");
       const mime = kind === "video" ? "video/mp4" : "image/jpeg";
       const task = (async () => {
         const buf = await decryptPhotoBytes(photoState.key, part, (ratio) => {
           notifyPhotoProgress(cacheKey, ratio);
-        });
+        }, cacheKey, photoLoadPriority(photo, kind));
         const url = URL.createObjectURL(new Blob([buf], { type: mime }));
         photoState.urls.set(cacheKey, url);
         return url;
@@ -2048,7 +2106,8 @@
         btn.setAttribute("aria-label", "查看照片 " + (i + 1));
         const img = document.createElement("img");
         img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
-        img.loading = "lazy";
+        img.loading = "eager";
+        img.decoding = "async";
         img.src = PHOTO_PLACEHOLDER;
         img.classList.add("is-placeholder");
         btn.appendChild(img);
@@ -2062,8 +2121,7 @@
         wall.appendChild(btn);
         tiles.push({ img, photo });
       }
-      for (let i = 0; i < tiles.length; i++) {
-        const { img, photo } = tiles[i];
+      await Promise.all(tiles.map(async ({ img, photo }) => {
         try {
           img.src = await getPhotoUrl(photo, "thumb");
           img.classList.remove("is-placeholder");
@@ -2072,7 +2130,7 @@
           img.classList.add("is-placeholder");
           img.alt = "照片加载失败";
         }
-      }
+      }));
     }
 
     async function unlockPhotoWall(passphrase, persist) {
@@ -2086,8 +2144,9 @@
       photoState.photos = photoState.meta.photos || [];
       if (persist) savePhotoPass(passphrase);
       document.getElementById("photoLock").hidden = true;
-      await renderPhotoWall();
+      const wallReady = renderPhotoWall();
       prefetchLiveVideos();
+      await wallReady;
       setPhotoLockStatus("", null);
     }
 
@@ -2104,6 +2163,7 @@
         }
       }
       worker();
+      worker();
     }
 
     async function showPhotoSlide(index) {
@@ -2113,6 +2173,7 @@
       photoState.liveToken += 1;
       photoState.index = (index + photos.length) % photos.length;
       const photo = photos[photoState.index];
+      photoState.focusId = photo.id;
       const img = document.getElementById("photoLbImage");
       const video = document.getElementById("photoLbVideo");
       const liveBtn = document.getElementById("photoLbLive");
@@ -2136,7 +2197,12 @@
         img.classList.add("is-placeholder");
       }
       if (photo.live && photo.video) {
-        getPhotoUrl(photo, "video").catch(() => {});
+        getPhotoUrl(photo, "video").catch(() => {}).then(() => getPhotoUrl(photo, "full")).then((fullUrl) => {
+          if (token !== photoState.slideToken || img.hidden) return;
+          img.src = fullUrl;
+          img.classList.remove("is-placeholder");
+        }).catch(() => {});
+        return;
       }
       const fullUrl = await getPhotoUrl(photo, "full");
       if (token !== photoState.slideToken) return;
@@ -2185,6 +2251,7 @@
       if (!box) return;
       photoState.slideToken += 1;
       photoState.liveToken += 1;
+      photoState.focusId = "";
       const video = document.getElementById("photoLbVideo");
       video.pause();
       box.classList.remove("open");

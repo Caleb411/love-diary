@@ -34,11 +34,11 @@ UA = (
 )
 KDF_ITERATIONS = 210_000
 CHECK_PLAINTEXT = b"love-diary-ok"
-THUMB_MAX = 800
+THUMB_MAX = 480
 FULL_MAX = 1600
-JPEG_QUALITY_THUMB = 82
+JPEG_QUALITY_THUMB = 74
 JPEG_QUALITY_FULL = 86
-LIVE_VIDEO_CODEC = "avc1-960"
+LIVE_VIDEO_CODEC = "avc1-720"
 
 
 def b64e(data: bytes) -> str:
@@ -179,15 +179,15 @@ def transcode_live_video(video: bytes) -> bytes:
             "-level",
             "3.1",
             "-vf",
-            "scale='min(960,iw)':-2",
+            "scale='min(720,iw)':-2",
             "-preset",
             "veryfast",
             "-crf",
-            "28",
+            "30",
             "-c:a",
             "aac",
             "-b:a",
-            "96k",
+            "64k",
             "-ac",
             "2",
             "-movflags",
