@@ -934,6 +934,14 @@
       letter-spacing: 0.06em;
     }
 
+    .photo-lightbox-hint {
+      margin: 0;
+      color: rgba(246, 213, 216, 0.78);
+      font-size: 0.78rem;
+      letter-spacing: 0.08em;
+      text-align: center;
+    }
+
   </style>
 </head>
 <body>
@@ -1104,6 +1112,7 @@
         <span id="photoLbMeta"></span>
         <button class="btn btn-sm" type="button" id="photoLbLive" hidden>播放实况</button>
       </div>
+      <p class="photo-lightbox-hint" id="photoLbHint">左右滑动翻页，点击空白处关闭</p>
     </div>
   </div>
 
@@ -2078,7 +2087,23 @@
       if (persist) savePhotoPass(passphrase);
       document.getElementById("photoLock").hidden = true;
       await renderPhotoWall();
+      prefetchLiveVideos();
       setPhotoLockStatus("", null);
+    }
+
+    function prefetchLiveVideos() {
+      const photos = photoState.photos.filter((photo) => photo.live && photo.video);
+      let next = 0;
+      async function worker() {
+        while (next < photos.length) {
+          const photo = photos[next];
+          next += 1;
+          try {
+            await getPhotoUrl(photo, "video");
+          } catch (_) {}
+        }
+      }
+      worker();
     }
 
     async function showPhotoSlide(index) {
@@ -2383,7 +2408,7 @@
       }
       const hit = lightboxDownTarget || e.target;
       lightboxDownTarget = null;
-      if (hit.closest && hit.closest("#photoLbImage, #photoLbVideo, #photoLbLive, #photoLbMeta, .photo-lightbox-bar")) return;
+      if (hit.closest && hit.closest("#photoLbImage, #photoLbVideo, #photoLbLive, #photoLbMeta, #photoLbHint, .photo-lightbox-bar")) return;
       closePhotoLightbox();
     });
     document.getElementById("photoLightbox").addEventListener("pointerdown", (e) => {
