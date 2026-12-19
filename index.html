@@ -794,7 +794,9 @@
       appearance: none;
       border: 0;
       padding: 0;
-      background: transparent;
+      background:
+        radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.55), transparent 42%),
+        linear-gradient(135deg, #f8c9cf, #f0d4c4);
       cursor: pointer;
       position: relative;
       overflow: hidden;
@@ -807,7 +809,15 @@
       height: 100%;
       object-fit: cover;
       display: block;
-      transition: transform 0.45s ease;
+      background:
+        radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.55), transparent 42%),
+        linear-gradient(135deg, #f8c9cf, #f0d4c4);
+      transition: transform 0.45s ease, opacity 0.25s ease;
+    }
+
+    .photo-tile img.is-placeholder {
+      object-fit: cover;
+      opacity: 0.96;
     }
 
     .photo-tile:hover img,
@@ -863,7 +873,15 @@
       max-height: min(78vh, 820px);
       object-fit: contain;
       box-shadow: 0 18px 40px rgba(0, 0, 0, 0.35);
-      background: #1c1214;
+      background:
+        radial-gradient(circle at 22% 28%, rgba(255, 255, 255, 0.45), transparent 42%),
+        linear-gradient(135deg, #f8c9cf, #f0d4c4);
+    }
+
+    .photo-lightbox-stage img.is-placeholder {
+      width: min(720px, 100%);
+      aspect-ratio: 4 / 3;
+      object-fit: cover;
     }
 
     .photo-lightbox-bar {
@@ -1072,7 +1090,7 @@
     <button class="lb-nav lb-prev" type="button" id="photoLbPrev" aria-label="上一张">‹</button>
     <button class="lb-nav lb-next" type="button" id="photoLbNext" aria-label="下一张">›</button>
     <div class="photo-lightbox-stage">
-      <img id="photoLbImage" alt="" />
+      <img id="photoLbImage" class="is-placeholder" alt="" />
       <video id="photoLbVideo" playsinline controls hidden></video>
       <div class="photo-lightbox-bar">
         <span id="photoLbMeta"></span>
@@ -1770,6 +1788,23 @@
       }
     });
 
+    const PHOTO_PLACEHOLDER =
+      "data:image/svg+xml," +
+      encodeURIComponent(
+        "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 800 600'>" +
+          "<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>" +
+          "<stop stop-color='#f8c9cf'/><stop offset='1' stop-color='#f0d4c4'/>" +
+          "</linearGradient></defs>" +
+          "<rect fill='url(#g)' width='800' height='600'/>" +
+          "<circle cx='150' cy='130' r='90' fill='#ffffff' opacity='.28'/>" +
+          "<circle cx='650' cy='170' r='120' fill='#e8a0a8' opacity='.22'/>" +
+          "<circle cx='420' cy='430' r='170' fill='#ffffff' opacity='.18'/>" +
+          "<path d='M0 455 Q200 395 400 465 T800 430 V600 H0Z' fill='#ffffff' opacity='.32'/>" +
+          "<text x='400' y='318' text-anchor='middle' fill='#9e3d4d' font-size='54' font-family='serif'>光影收藏</text>" +
+        "</svg>"
+      );
+    const photoLbImageEl = document.getElementById("photoLbImage");
+    if (photoLbImageEl) photoLbImageEl.src = PHOTO_PLACEHOLDER;
     const PHOTO_SESSION_KEY = "love-diary-photo-pass";
     const photoState = {
       meta: null,
@@ -1778,6 +1813,8 @@
       index: 0,
       urls: new Map(),
       touchX: 0,
+      slideToken: 0,
+      liveToken: 0,
     };
 
     function b64ToBytes(text) {
@@ -1876,6 +1913,7 @@
       }
       empty.hidden = true;
       wall.hidden = false;
+      const tiles = [];
       for (let i = 0; i < photoState.photos.length; i++) {
         const photo = photoState.photos[i];
         const btn = document.createElement("button");
@@ -1885,6 +1923,8 @@
         const img = document.createElement("img");
         img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
         img.loading = "lazy";
+        img.src = PHOTO_PLACEHOLDER;
+        img.classList.add("is-placeholder");
         btn.appendChild(img);
         if (photo.live) {
           const badge = document.createElement("span");
@@ -1894,9 +1934,16 @@
         }
         btn.addEventListener("click", () => openPhotoLightbox(i));
         wall.appendChild(btn);
+        tiles.push({ img, photo });
+      }
+      for (let i = 0; i < tiles.length; i++) {
+        const { img, photo } = tiles[i];
         try {
           img.src = await getPhotoUrl(photo, "thumb");
+          img.classList.remove("is-placeholder");
         } catch (e) {
+          img.src = PHOTO_PLACEHOLDER;
+          img.classList.add("is-placeholder");
           img.alt = "照片加载失败";
         }
       }
@@ -1920,6 +1967,8 @@
     async function showPhotoSlide(index) {
       const photos = photoState.photos;
       if (!photos.length) return;
+      const token = ++photoState.slideToken;
+      photoState.liveToken += 1;
       photoState.index = (index + photos.length) % photos.length;
       const photo = photos[photoState.index];
       const img = document.getElementById("photoLbImage");
@@ -1930,10 +1979,22 @@
       video.hidden = true;
       img.hidden = false;
       liveBtn.hidden = !photo.live;
+      img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
       document.getElementById("photoLbMeta").textContent =
         (photoState.index + 1) + " / " + photos.length +
         (photo.takenAt ? " · " + formatPhotoDate(photo.takenAt) : "");
-      img.src = await getPhotoUrl(photo, "full");
+      const thumbUrl = photoState.urls.get(photo.id + ":thumb");
+      if (thumbUrl) {
+        img.src = thumbUrl;
+        img.classList.remove("is-placeholder");
+      } else {
+        img.src = PHOTO_PLACEHOLDER;
+        img.classList.add("is-placeholder");
+      }
+      const fullUrl = await getPhotoUrl(photo, "full");
+      if (token !== photoState.slideToken) return;
+      img.src = fullUrl;
+      img.classList.remove("is-placeholder");
     }
 
     async function openPhotoLightbox(index) {
@@ -1946,6 +2007,8 @@
     function closePhotoLightbox() {
       const box = document.getElementById("photoLightbox");
       if (!box) return;
+      photoState.slideToken += 1;
+      photoState.liveToken += 1;
       const video = document.getElementById("photoLbVideo");
       video.pause();
       box.classList.remove("open");
@@ -1955,9 +2018,11 @@
     async function playCurrentLive() {
       const photo = photoState.photos[photoState.index];
       if (!photo || !photo.live || !photo.video) return;
+      const token = ++photoState.liveToken;
       const img = document.getElementById("photoLbImage");
       const video = document.getElementById("photoLbVideo");
       const url = await getPhotoUrl(photo, "video");
+      if (token !== photoState.liveToken) return;
       img.hidden = true;
       video.hidden = false;
       video.src = url;
