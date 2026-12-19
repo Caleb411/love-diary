@@ -32,6 +32,19 @@
       scroll-behavior: smooth;
     }
 
+    html.lb-lock,
+    body.lb-lock {
+      overflow: hidden;
+      overscroll-behavior: none;
+    }
+
+    body.lb-lock {
+      position: fixed;
+      left: 0;
+      right: 0;
+      width: 100%;
+    }
+
     body {
       font-family: "Noto Serif SC", serif;
       color: var(--ink);
@@ -849,11 +862,17 @@
       align-items: center;
       justify-content: center;
       background: rgba(28, 18, 20, 0.88);
-      padding: 1rem 3.1rem;
+      padding: 1rem;
     }
 
     .photo-lightbox.open {
       display: flex;
+      overscroll-behavior: none;
+      touch-action: none;
+    }
+
+    .photo-lightbox-stage video {
+      touch-action: auto;
     }
 
     .photo-lightbox-stage {
@@ -865,6 +884,11 @@
       align-items: center;
       gap: 0.7rem;
       z-index: 1;
+    }
+
+    .photo-lightbox-stage img {
+      user-select: none;
+      -webkit-user-drag: none;
     }
 
     .photo-lightbox-stage img,
@@ -884,6 +908,16 @@
       object-fit: cover;
     }
 
+    .photo-lightbox-stage video {
+      width: min(960px, 100%);
+      background: #000;
+    }
+
+    .photo-lightbox-bar .btn:disabled {
+      opacity: 0.7;
+      cursor: wait;
+    }
+
     .photo-lightbox-bar {
       display: flex;
       flex-wrap: wrap;
@@ -895,34 +929,6 @@
       letter-spacing: 0.06em;
     }
 
-    .photo-lightbox .lb-nav {
-      position: absolute;
-      top: 50%;
-      transform: translateY(-50%);
-      border: 1px solid rgba(255, 247, 245, 0.35);
-      background: rgba(58, 42, 44, 0.55);
-      color: #fff;
-      width: 2.4rem;
-      height: 2.4rem;
-      cursor: pointer;
-      font-size: 1.3rem;
-      z-index: 2;
-    }
-
-    .photo-lightbox .lb-prev { left: 0.35rem; }
-    .photo-lightbox .lb-next { right: 0.35rem; }
-
-    .photo-lightbox .lb-close {
-      position: absolute;
-      top: 0.7rem;
-      right: 0.8rem;
-      border: 0;
-      background: transparent;
-      color: #fff;
-      font-size: 1.6rem;
-      cursor: pointer;
-      line-height: 1;
-    }
   </style>
 </head>
 <body>
@@ -1086,12 +1092,9 @@
   </div>
 
   <div class="photo-lightbox" id="photoLightbox" role="dialog" aria-modal="true" aria-label="照片浏览" hidden>
-    <button class="lb-close" type="button" id="photoLbClose" aria-label="关闭">×</button>
-    <button class="lb-nav lb-prev" type="button" id="photoLbPrev" aria-label="上一张">‹</button>
-    <button class="lb-nav lb-next" type="button" id="photoLbNext" aria-label="下一张">›</button>
     <div class="photo-lightbox-stage">
-      <img id="photoLbImage" class="is-placeholder" alt="" />
-      <video id="photoLbVideo" playsinline controls hidden></video>
+      <img id="photoLbImage" class="is-placeholder" alt="" draggable="false" />
+      <video id="photoLbVideo" playsinline webkit-playsinline controls preload="auto" hidden></video>
       <div class="photo-lightbox-bar">
         <span id="photoLbMeta"></span>
         <button class="btn btn-sm" type="button" id="photoLbLive" hidden>播放实况</button>
@@ -1805,7 +1808,33 @@
       );
     const photoLbImageEl = document.getElementById("photoLbImage");
     if (photoLbImageEl) photoLbImageEl.src = PHOTO_PLACEHOLDER;
-    const PHOTO_SESSION_KEY = "love-diary-photo-pass";
+    const PHOTO_PASS_KEY = "love-diary-photo-pass";
+
+    function readSavedPhotoPass() {
+      try {
+        return localStorage.getItem(PHOTO_PASS_KEY) || sessionStorage.getItem(PHOTO_PASS_KEY) || "";
+      } catch (_) {
+        return "";
+      }
+    }
+
+    function savePhotoPass(passphrase) {
+      try {
+        localStorage.setItem(PHOTO_PASS_KEY, passphrase);
+      } catch (_) {}
+      try {
+        sessionStorage.removeItem(PHOTO_PASS_KEY);
+      } catch (_) {}
+    }
+
+    function clearSavedPhotoPass() {
+      try {
+        localStorage.removeItem(PHOTO_PASS_KEY);
+      } catch (_) {}
+      try {
+        sessionStorage.removeItem(PHOTO_PASS_KEY);
+      } catch (_) {}
+    }
     const photoState = {
       meta: null,
       key: null,
@@ -1813,6 +1842,9 @@
       index: 0,
       urls: new Map(),
       touchX: 0,
+      touchY: 0,
+      swiped: false,
+      scrollY: 0,
       slideToken: 0,
       liveToken: 0,
     };
@@ -1854,7 +1886,7 @@
     }
 
     async function decryptPhotoBytes(key, ivB64, fileName) {
-      const res = await fetch("photos/" + fileName);
+      const res = await fetch("photos/" + fileName, { cache: "no-store" });
       if (!res.ok) throw new Error("无法读取加密照片");
       const cipher = await res.arrayBuffer();
       return crypto.subtle.decrypt(
@@ -1960,7 +1992,7 @@
       photoState.photos = photoState.meta.photos || [];
       document.getElementById("photoLock").hidden = true;
       await renderPhotoWall();
-      if (persist) sessionStorage.setItem(PHOTO_SESSION_KEY, passphrase);
+      if (persist) savePhotoPass(passphrase);
       setPhotoLockStatus("", null);
     }
 
@@ -1979,6 +2011,8 @@
       video.hidden = true;
       img.hidden = false;
       liveBtn.hidden = !photo.live;
+      liveBtn.disabled = false;
+      liveBtn.textContent = "播放实况";
       img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
       document.getElementById("photoLbMeta").textContent =
         (photoState.index + 1) + " / " + photos.length +
@@ -1991,16 +2025,48 @@
         img.src = PHOTO_PLACEHOLDER;
         img.classList.add("is-placeholder");
       }
+      if (photo.live && photo.video) {
+        getPhotoUrl(photo, "video").catch(() => {});
+      }
       const fullUrl = await getPhotoUrl(photo, "full");
       if (token !== photoState.slideToken) return;
       img.src = fullUrl;
       img.classList.remove("is-placeholder");
     }
 
+    function lockPageScroll() {
+      if (document.body.classList.contains("lb-lock")) return;
+      photoState.scrollY = window.scrollY || window.pageYOffset || 0;
+      document.documentElement.classList.add("lb-lock");
+      document.body.classList.add("lb-lock");
+      document.body.style.top = "-" + photoState.scrollY + "px";
+    }
+
+    function unlockPageScroll() {
+      if (!document.body.classList.contains("lb-lock")) return;
+      const y = photoState.scrollY || 0;
+      document.documentElement.classList.remove("lb-lock");
+      document.body.classList.remove("lb-lock");
+      document.body.style.top = "";
+      const html = document.documentElement;
+      const prevBehavior = html.style.scrollBehavior;
+      html.style.scrollBehavior = "auto";
+      window.scrollTo(0, y);
+      html.style.scrollBehavior = prevBehavior;
+    }
+
+    function preventLightboxPageScroll(e) {
+      const box = document.getElementById("photoLightbox");
+      if (!box || !box.classList.contains("open")) return;
+      if (e.target.closest("#photoLbVideo")) return;
+      e.preventDefault();
+    }
+
     async function openPhotoLightbox(index) {
       const box = document.getElementById("photoLightbox");
       box.hidden = false;
       box.classList.add("open");
+      lockPageScroll();
       await showPhotoSlide(index);
     }
 
@@ -2013,6 +2079,19 @@
       video.pause();
       box.classList.remove("open");
       box.hidden = true;
+      unlockPageScroll();
+    }
+
+    function revealLiveVideo(url) {
+      const img = document.getElementById("photoLbImage");
+      const video = document.getElementById("photoLbVideo");
+      img.hidden = true;
+      video.hidden = false;
+      video.playsInline = true;
+      video.setAttribute("playsinline", "");
+      video.setAttribute("webkit-playsinline", "");
+      video.src = url;
+      return video.play();
     }
 
     async function playCurrentLive() {
@@ -2021,15 +2100,36 @@
       const token = ++photoState.liveToken;
       const img = document.getElementById("photoLbImage");
       const video = document.getElementById("photoLbVideo");
-      const url = await getPhotoUrl(photo, "video");
-      if (token !== photoState.liveToken) return;
-      img.hidden = true;
-      video.hidden = false;
-      video.src = url;
+      const liveBtn = document.getElementById("photoLbLive");
+      const cached = photoState.urls.get(photo.id + ":video");
       try {
-        await video.play();
+        let url = cached;
+        if (!url) {
+          liveBtn.disabled = true;
+          liveBtn.textContent = "正在准备实况…";
+          url = await getPhotoUrl(photo, "video");
+          if (token !== photoState.liveToken) return;
+        }
+        const playPromise = revealLiveVideo(url);
+        if (playPromise && typeof playPromise.then === "function") {
+          await playPromise;
+        }
       } catch (_) {
-        /* 用户手势下一般可播；失败时仍保留控件 */
+        if (token !== photoState.liveToken) return;
+        if (!video.hidden && !video.error) {
+          liveBtn.textContent = "请再点一次播放";
+          return;
+        }
+        img.hidden = false;
+        video.hidden = true;
+        liveBtn.textContent = "实况暂时无法播放";
+      } finally {
+        if (token === photoState.liveToken) {
+          liveBtn.disabled = false;
+          if (liveBtn.textContent === "正在准备实况…") {
+            liveBtn.textContent = "播放实况";
+          }
+        }
       }
     }
 
@@ -2057,13 +2157,13 @@
         return;
       }
 
-      const saved = sessionStorage.getItem(PHOTO_SESSION_KEY);
+      const saved = readSavedPhotoPass();
       if (saved) {
         try {
-          await unlockPhotoWall(saved, false);
+          await unlockPhotoWall(saved, true);
           return;
         } catch (_) {
-          sessionStorage.removeItem(PHOTO_SESSION_KEY);
+          clearSavedPhotoPass();
           setPhotoLockStatus("", null);
         }
       }
@@ -2111,25 +2211,58 @@
       }
     });
 
-    document.getElementById("photoLbClose").addEventListener("click", closePhotoLightbox);
-    document.getElementById("photoLbPrev").addEventListener("click", () => {
-      showPhotoSlide(photoState.index - 1);
-    });
-    document.getElementById("photoLbNext").addEventListener("click", () => {
-      showPhotoSlide(photoState.index + 1);
-    });
     document.getElementById("photoLbLive").addEventListener("click", playCurrentLive);
-    document.getElementById("photoLightbox").addEventListener("click", (e) => {
-      if (e.target.id === "photoLightbox") closePhotoLightbox();
+    document.getElementById("photoLbVideo").addEventListener("error", () => {
+      const video = document.getElementById("photoLbVideo");
+      const img = document.getElementById("photoLbImage");
+      const liveBtn = document.getElementById("photoLbLive");
+      if (video.hidden || !video.getAttribute("src")) return;
+      img.hidden = false;
+      video.hidden = true;
+      liveBtn.disabled = false;
+      liveBtn.textContent = "实况暂时无法播放";
     });
-    document.getElementById("photoLightbox").addEventListener("touchstart", (e) => {
-      photoState.touchX = e.changedTouches[0].clientX;
-    }, { passive: true });
-    document.getElementById("photoLightbox").addEventListener("touchend", (e) => {
-      const dx = e.changedTouches[0].clientX - photoState.touchX;
-      if (Math.abs(dx) < 40) return;
+    let lightboxDownTarget = null;
+
+    function startLightboxSwipe(x, y) {
+      photoState.touchX = x;
+      photoState.touchY = y;
+      photoState.swiped = false;
+    }
+
+    function finishLightboxSwipe(x, y, target) {
+      if (target && target.closest && target.closest("#photoLbLive, #photoLbVideo")) return;
+      const dx = x - photoState.touchX;
+      const dy = y - photoState.touchY;
+      if (Math.abs(dx) < 40 || Math.abs(dx) < Math.abs(dy)) return;
+      photoState.swiped = true;
       showPhotoSlide(photoState.index + (dx < 0 ? 1 : -1));
-    }, { passive: true });
+    }
+
+    document.getElementById("photoLightbox").addEventListener("click", (e) => {
+      if (photoState.swiped) {
+        photoState.swiped = false;
+        return;
+      }
+      const hit = lightboxDownTarget || e.target;
+      lightboxDownTarget = null;
+      if (hit.closest && hit.closest("#photoLbImage, #photoLbVideo, #photoLbLive, #photoLbMeta, .photo-lightbox-bar")) return;
+      closePhotoLightbox();
+    });
+    document.getElementById("photoLightbox").addEventListener("pointerdown", (e) => {
+      lightboxDownTarget = e.target;
+      if (e.target.closest("#photoLbLive, #photoLbVideo")) return;
+      startLightboxSwipe(e.clientX, e.clientY);
+      try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {}
+    });
+    document.getElementById("photoLightbox").addEventListener("pointerup", (e) => {
+      finishLightboxSwipe(e.clientX, e.clientY, e.target);
+    });
+    document.getElementById("photoLightbox").addEventListener("pointercancel", () => {
+      photoState.swiped = false;
+    });
+    document.addEventListener("touchmove", preventLightboxPageScroll, { passive: false });
+    document.addEventListener("wheel", preventLightboxPageScroll, { passive: false });
     document.addEventListener("keydown", (e) => {
       const box = document.getElementById("photoLightbox");
       if (!box.classList.contains("open")) return;

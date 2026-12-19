@@ -9,7 +9,10 @@ import getpass
 import io
 import json
 import os
+import shutil
+import subprocess
 import sys
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -35,6 +38,7 @@ THUMB_MAX = 800
 FULL_MAX = 1600
 JPEG_QUALITY_THUMB = 82
 JPEG_QUALITY_FULL = 86
+LIVE_VIDEO_CODEC = "avc1"
 
 
 def b64e(data: bytes) -> str:
@@ -142,6 +146,59 @@ def jpeg_bytes(img: Image.Image, max_side: int, quality: int) -> bytes:
     return buf.getvalue()
 
 
+def find_ffmpeg() -> str:
+    found = shutil.which("ffmpeg")
+    if found:
+        return found
+    try:
+        import imageio_ffmpeg
+    except ImportError as exc:
+        raise RuntimeError("需要 ffmpeg 才能把实况转成手机可播放格式，请重新运行 同步一刻相册.bat") from exc
+    return imageio_ffmpeg.get_ffmpeg_exe()
+
+
+def transcode_live_video(video: bytes) -> bytes:
+    ffmpeg = find_ffmpeg()
+    tmp_dir = PHOTOS_DIR / "_tmp"
+    tmp_dir.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=tmp_dir) as folder:
+        src = Path(folder) / "in.mp4"
+        dst = Path(folder) / "out.mp4"
+        src.write_bytes(video)
+        cmd = [
+            ffmpeg,
+            "-y",
+            "-i",
+            str(src),
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-profile:v",
+            "baseline",
+            "-level",
+            "3.1",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "23",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "128k",
+            "-ac",
+            "2",
+            "-movflags",
+            "+faststart",
+            str(dst),
+        ]
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        if result.returncode != 0 or not dst.is_file() or dst.stat().st_size < 32:
+            detail = (result.stderr or result.stdout or "未知错误").strip().splitlines()
+            raise RuntimeError("实况转码失败：" + (detail[-1] if detail else "未知错误"))
+        return dst.read_bytes()
+
+
 def extract_motion_video(raw: bytes, extra: dict) -> bytes | None:
     offset = extra.get("mpv_offset")
     size = extra.get("mpv_size")
@@ -233,7 +290,11 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
         and existing.get("sourceMtime") == mtime
         and thumb_path.is_file()
         and full_path.is_file()
-        and (not live or video_path.is_file() or existing.get("live") is False)
+        and (
+            not live
+            or existing.get("live") is False
+            or (video_path.is_file() and existing.get("videoCodec") == LIVE_VIDEO_CODEC)
+        )
     ):
         print(f"  沿用已加密照片 {fsid}")
         return existing
@@ -269,13 +330,32 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
         video = extract_motion_video(raw, extra)
         if video:
             record["live"] = True
-            record["video"] = write_encrypted(video_path, key, video)
+            record["videoCodec"] = LIVE_VIDEO_CODEC
+            record["video"] = write_encrypted(video_path, key, transcode_live_video(video))
         elif video_path.exists():
             video_path.unlink()
     elif video_path.exists():
         video_path.unlink()
 
     return record
+
+
+def upgrade_existing_live_videos(meta: dict | None, key: bytes) -> None:
+    if not meta:
+        return
+    for photo in meta.get("photos") or []:
+        if not photo.get("live") or not photo.get("video"):
+            continue
+        if photo.get("videoCodec") == LIVE_VIDEO_CODEC:
+            continue
+        part = photo["video"]
+        path = PHOTOS_DIR / part["file"]
+        if not path.is_file():
+            continue
+        print(f"  转码实况 {photo.get('id')} 为手机可播放格式…")
+        plain = decrypt_bytes(key, b64d(part["iv"]), path.read_bytes())
+        photo["video"] = write_encrypted(path, key, transcode_live_video(plain))
+        photo["videoCodec"] = LIVE_VIDEO_CODEC
 
 
 def cleanup_removed(keep_ids: set[str]) -> None:
@@ -308,6 +388,11 @@ def sync() -> int:
         key = unlock_existing(old_meta, passphrase)
         salt = b64d(old_meta["salt"])
         check = old_meta["check"]
+        upgrade_existing_live_videos(old_meta, key)
+        META_PATH.write_text(
+            json.dumps(old_meta, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8",
+        )
     else:
         passphrase = ask_passphrase(confirm=True)
         salt = os.urandom(16)

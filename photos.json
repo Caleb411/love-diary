@@ -30,8 +30,9 @@
       },
       "video": {
         "file": "86556460220165.live.bin",
-        "iv": "/OXuYZraNRV0/ezm"
-      }
+        "iv": "3Iu/AFkmI5XH6f6g"
+      },
+      "videoCodec": "avc1"
     },
     {
       "id": "228964379738054",
@@ -51,8 +52,9 @@
       },
       "video": {
         "file": "228964379738054.live.bin",
-        "iv": "1hJbm3Z7bH8wf/pg"
-      }
+        "iv": "40mQzmYhDBxJmAq4"
+      },
+      "videoCodec": "avc1"
     },
     {
       "id": "123817726849710",
@@ -72,8 +74,9 @@
       },
       "video": {
         "file": "123817726849710.live.bin",
-        "iv": "pnRSGCeFQ/PScgHk"
-      }
+        "iv": "diU4YUdhbpnstB1R"
+      },
+      "videoCodec": "avc1"
     },
     {
       "id": "361426195440259",
@@ -93,8 +96,9 @@
       },
       "video": {
         "file": "361426195440259.live.bin",
-        "iv": "ujgC6DAUCqHNNNzA"
-      }
+        "iv": "91mcla+4GC/mQKVj"
+      },
+      "videoCodec": "avc1"
     },
     {
       "id": "977602119385944",
@@ -114,8 +118,9 @@
       },
       "video": {
         "file": "977602119385944.live.bin",
-        "iv": "L0E8r96x+LwbfejT"
-      }
+        "iv": "tUmLXXjbObT50D/O"
+      },
+      "videoCodec": "avc1"
     },
     {
       "id": "139646810274412",
@@ -135,8 +140,9 @@
       },
       "video": {
         "file": "139646810274412.live.bin",
-        "iv": "OFklGgMmVsW5nl3T"
-      }
+        "iv": "NA7zI2G+cThDWohM"
+      },
+      "videoCodec": "avc1"
     }
   ]
 }
