@@ -758,6 +758,12 @@
       font-size: 0.95rem;
       padding: 0.7rem 0.85rem;
       border-radius: 2px;
+      ime-mode: active;
+    }
+
+    .photo-lock input.pass-mask {
+      -webkit-text-security: disc;
+      text-security: disc;
     }
 
     .photo-lock-status {
@@ -949,7 +955,8 @@
       <div class="photo-lock" id="photoLock">
         <p>照片已加密。输入口令后，才能看见我们的相册。</p>
         <form id="photoUnlockForm">
-          <input id="photoPass" type="password" autocomplete="current-password" placeholder="请输入口令" aria-label="照片墙口令" />
+          <input id="photoPass" class="pass-mask" type="text" lang="zh-CN" inputmode="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="请输入口令" aria-label="照片墙口令" />
+          <button class="btn btn-ghost btn-sm" type="button" id="photoPassToggle" aria-pressed="false">显示</button>
           <button class="btn btn-sm" type="submit">打开相册</button>
         </form>
         <p class="photo-lock-status" id="photoLockStatus" role="status"></p>
@@ -1997,16 +2004,38 @@
       }
     }
 
+    const photoPassInput = document.getElementById("photoPass");
+    const photoPassToggle = document.getElementById("photoPassToggle");
+    let photoPassComposing = false;
+    photoPassInput.addEventListener("compositionstart", () => {
+      photoPassComposing = true;
+    });
+    photoPassInput.addEventListener("compositionend", () => {
+      photoPassComposing = false;
+    });
+    photoPassInput.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" && (photoPassComposing || e.isComposing)) {
+        e.preventDefault();
+      }
+    });
+    photoPassToggle.addEventListener("click", () => {
+      const masked = photoPassInput.classList.toggle("pass-mask");
+      photoPassToggle.textContent = masked ? "显示" : "隐藏";
+      photoPassToggle.setAttribute("aria-pressed", masked ? "false" : "true");
+      photoPassInput.focus();
+    });
+
     document.getElementById("photoUnlockForm").addEventListener("submit", async (e) => {
       e.preventDefault();
-      const pass = document.getElementById("photoPass").value;
+      if (photoPassComposing) return;
+      const pass = photoPassInput.value;
       if (!pass) {
         setPhotoLockStatus("请输入口令", "error");
         return;
       }
       try {
         await unlockPhotoWall(pass, true);
-        document.getElementById("photoPass").value = "";
+        photoPassInput.value = "";
       } catch (err) {
         const msg = err && err.message ? err.message : "";
         if (msg.includes("本地服务") || msg.includes("同步相册")) {
