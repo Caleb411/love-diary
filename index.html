@@ -3,6 +3,11 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <script>
+    if (location.protocol === "http:" && /(^|\.)cschenlin\.online$/i.test(location.hostname)) {
+      location.replace("https://" + location.host + location.pathname + location.search + location.hash);
+    }
+  </script>
   <title>恋爱日记 · 陈霖 & 文文</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -1810,12 +1815,22 @@
     if (photoLbImageEl) photoLbImageEl.src = PHOTO_PLACEHOLDER;
     const PHOTO_PASS_KEY = "love-diary-photo-pass";
 
-    function readSavedPhotoPass() {
+    function readCookiePhotoPass() {
+      const parts = ("; " + document.cookie).split("; " + PHOTO_PASS_KEY + "=");
+      if (parts.length < 2) return "";
       try {
-        return localStorage.getItem(PHOTO_PASS_KEY) || sessionStorage.getItem(PHOTO_PASS_KEY) || "";
+        return decodeURIComponent(parts.pop().split(";").shift() || "");
       } catch (_) {
         return "";
       }
+    }
+
+    function readSavedPhotoPass() {
+      try {
+        const stored = localStorage.getItem(PHOTO_PASS_KEY) || sessionStorage.getItem(PHOTO_PASS_KEY) || "";
+        if (stored) return stored;
+      } catch (_) {}
+      return readCookiePhotoPass();
     }
 
     function savePhotoPass(passphrase) {
@@ -1824,6 +1839,11 @@
       } catch (_) {}
       try {
         sessionStorage.removeItem(PHOTO_PASS_KEY);
+      } catch (_) {}
+      try {
+        document.cookie = PHOTO_PASS_KEY + "=" + encodeURIComponent(passphrase) +
+          "; path=/; max-age=31536000; SameSite=Lax" +
+          (location.protocol === "https:" ? "; Secure" : "");
       } catch (_) {}
     }
 
@@ -1834,6 +1854,16 @@
       try {
         sessionStorage.removeItem(PHOTO_PASS_KEY);
       } catch (_) {}
+      try {
+        document.cookie = PHOTO_PASS_KEY + "=; path=/; max-age=0; SameSite=Lax" +
+          (location.protocol === "https:" ? "; Secure" : "");
+      } catch (_) {}
+    }
+
+    function isWrongPhotoPass(err) {
+      const name = err && err.name ? err.name : "";
+      const msg = err && err.message ? err.message : "";
+      return name === "OperationError" || msg.indexOf("口令校验失败") >= 0;
     }
     const photoState = {
       meta: null,
@@ -1841,6 +1871,8 @@
       photos: [],
       index: 0,
       urls: new Map(),
+      pending: new Map(),
+      progress: new Map(),
       touchX: 0,
       touchY: 0,
       swiped: false,
@@ -1885,12 +1917,40 @@
       );
     }
 
-    async function decryptPhotoBytes(key, ivB64, fileName) {
-      const res = await fetch("photos/" + fileName, { cache: "no-store" });
+    function photoFileUrl(part) {
+      return "photos/" + part.file + "?v=" + encodeURIComponent(part.iv);
+    }
+
+    async function readResponseBytes(res, onProgress) {
+      const total = Number(res.headers.get("Content-Length")) || 0;
+      if (!onProgress || !res.body || !res.body.getReader) {
+        return res.arrayBuffer();
+      }
+      const reader = res.body.getReader();
+      const chunks = [];
+      let received = 0;
+      while (true) {
+        const step = await reader.read();
+        if (step.done) break;
+        chunks.push(step.value);
+        received += step.value.byteLength;
+        if (total) onProgress(Math.min(1, received / total));
+      }
+      const out = new Uint8Array(received);
+      let offset = 0;
+      for (let i = 0; i < chunks.length; i++) {
+        out.set(chunks[i], offset);
+        offset += chunks[i].byteLength;
+      }
+      return out.buffer;
+    }
+
+    async function decryptPhotoBytes(key, part, onProgress) {
+      const res = await fetch(photoFileUrl(part));
       if (!res.ok) throw new Error("无法读取加密照片");
-      const cipher = await res.arrayBuffer();
+      const cipher = await readResponseBytes(res, onProgress);
       return crypto.subtle.decrypt(
-        { name: "AES-GCM", iv: b64ToBytes(ivB64) },
+        { name: "AES-GCM", iv: b64ToBytes(part.iv) },
         key,
         cipher
       );
@@ -1917,16 +1977,41 @@
       }
     }
 
-    async function getPhotoUrl(photo, kind) {
+    function watchPhotoProgress(cacheKey, onProgress) {
+      if (!onProgress) return;
+      const list = photoState.progress.get(cacheKey) || [];
+      list.push(onProgress);
+      photoState.progress.set(cacheKey, list);
+    }
+
+    function notifyPhotoProgress(cacheKey, ratio) {
+      const list = photoState.progress.get(cacheKey) || [];
+      for (let i = 0; i < list.length; i++) list[i](ratio);
+    }
+
+    async function getPhotoUrl(photo, kind, onProgress) {
       const cacheKey = photo.id + ":" + kind;
       if (photoState.urls.has(cacheKey)) return photoState.urls.get(cacheKey);
+      watchPhotoProgress(cacheKey, onProgress);
+      if (photoState.pending.has(cacheKey)) return photoState.pending.get(cacheKey);
       const part = photo[kind];
       if (!part) throw new Error("缺少照片资源");
       const mime = kind === "video" ? "video/mp4" : "image/jpeg";
-      const buf = await decryptPhotoBytes(photoState.key, part.iv, part.file);
-      const url = URL.createObjectURL(new Blob([buf], { type: mime }));
-      photoState.urls.set(cacheKey, url);
-      return url;
+      const task = (async () => {
+        const buf = await decryptPhotoBytes(photoState.key, part, (ratio) => {
+          notifyPhotoProgress(cacheKey, ratio);
+        });
+        const url = URL.createObjectURL(new Blob([buf], { type: mime }));
+        photoState.urls.set(cacheKey, url);
+        return url;
+      })();
+      photoState.pending.set(cacheKey, task);
+      try {
+        return await task;
+      } finally {
+        photoState.pending.delete(cacheKey);
+        photoState.progress.delete(cacheKey);
+      }
     }
 
     function formatPhotoDate(takenAt) {
@@ -1990,9 +2075,9 @@
       const key = await verifyPhotoPass(passphrase, photoState.meta);
       photoState.key = key;
       photoState.photos = photoState.meta.photos || [];
+      if (persist) savePhotoPass(passphrase);
       document.getElementById("photoLock").hidden = true;
       await renderPhotoWall();
-      if (persist) savePhotoPass(passphrase);
       setPhotoLockStatus("", null);
     }
 
@@ -2082,6 +2167,31 @@
       unlockPageScroll();
     }
 
+    function waitForVideoReady(video, timeoutMs) {
+      if (video.readyState >= 2) return Promise.resolve();
+      return new Promise((resolve, reject) => {
+        const timer = setTimeout(() => {
+          cleanup();
+          reject(new Error("实况加载超时"));
+        }, timeoutMs);
+        function cleanup() {
+          clearTimeout(timer);
+          video.removeEventListener("loadeddata", onReady);
+          video.removeEventListener("error", onError);
+        }
+        function onReady() {
+          cleanup();
+          resolve();
+        }
+        function onError() {
+          cleanup();
+          reject(new Error("实况无法播放"));
+        }
+        video.addEventListener("loadeddata", onReady);
+        video.addEventListener("error", onError);
+      });
+    }
+
     function revealLiveVideo(url) {
       const img = document.getElementById("photoLbImage");
       const video = document.getElementById("photoLbVideo");
@@ -2090,8 +2200,34 @@
       video.playsInline = true;
       video.setAttribute("playsinline", "");
       video.setAttribute("webkit-playsinline", "");
-      video.src = url;
-      return video.play();
+      if (video.getAttribute("src") !== url) {
+        video.src = url;
+        video.load();
+      }
+    }
+
+    async function playLiveVideo(url, token) {
+      const video = document.getElementById("photoLbVideo");
+      const liveBtn = document.getElementById("photoLbLive");
+      revealLiveVideo(url);
+      await waitForVideoReady(video, 8000);
+      if (token !== photoState.liveToken) return;
+      let outcome = "timeout";
+      try {
+        const playPromise = video.play();
+        outcome = await Promise.race([
+          Promise.resolve(playPromise).then(() => "playing", () => "blocked"),
+          new Promise((resolve) => setTimeout(() => resolve("timeout"), 2200)),
+        ]);
+      } catch (_) {
+        outcome = "blocked";
+      }
+      if (token !== photoState.liveToken) return;
+      if (outcome === "playing" || !video.paused) {
+        liveBtn.textContent = "播放实况";
+        return;
+      }
+      liveBtn.textContent = "请再点一次播放";
     }
 
     async function playCurrentLive() {
@@ -2101,19 +2237,20 @@
       const img = document.getElementById("photoLbImage");
       const video = document.getElementById("photoLbVideo");
       const liveBtn = document.getElementById("photoLbLive");
-      const cached = photoState.urls.get(photo.id + ":video");
+      const cacheKey = photo.id + ":video";
       try {
-        let url = cached;
+        let url = photoState.urls.get(cacheKey);
         if (!url) {
           liveBtn.disabled = true;
           liveBtn.textContent = "正在准备实况…";
-          url = await getPhotoUrl(photo, "video");
+          url = await getPhotoUrl(photo, "video", (ratio) => {
+            if (token !== photoState.liveToken) return;
+            liveBtn.textContent = "正在准备实况 " + Math.round(ratio * 100) + "%";
+          });
           if (token !== photoState.liveToken) return;
         }
-        const playPromise = revealLiveVideo(url);
-        if (playPromise && typeof playPromise.then === "function") {
-          await playPromise;
-        }
+        liveBtn.textContent = "播放实况";
+        await playLiveVideo(url, token);
       } catch (_) {
         if (token !== photoState.liveToken) return;
         if (!video.hidden && !video.error) {
@@ -2126,7 +2263,7 @@
       } finally {
         if (token === photoState.liveToken) {
           liveBtn.disabled = false;
-          if (liveBtn.textContent === "正在准备实况…") {
+          if (liveBtn.textContent.indexOf("正在准备实况") === 0) {
             liveBtn.textContent = "播放实况";
           }
         }
@@ -2162,8 +2299,8 @@
         try {
           await unlockPhotoWall(saved, true);
           return;
-        } catch (_) {
-          clearSavedPhotoPass();
+        } catch (err) {
+          if (isWrongPhotoPass(err)) clearSavedPhotoPass();
           setPhotoLockStatus("", null);
         }
       }
