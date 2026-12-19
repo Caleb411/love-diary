@@ -717,7 +717,10 @@ def sync() -> int:
     for item in files:
         fsid = str(item.get("fsid"))
         keep_ids.add(fsid)
-        record, gps = process_file(item, key, old_photos.get(fsid))
+        old = old_photos.get(fsid)
+        record, gps = process_file(item, key, old)
+        if not gps and not str(record.get("place") or "").strip() and old:
+            record["place"] = str(old.get("place") or "")
         photos.append(record)
         if gps:
             gps_by_id[fsid] = gps
