@@ -38,7 +38,7 @@ THUMB_MAX = 800
 FULL_MAX = 1600
 JPEG_QUALITY_THUMB = 82
 JPEG_QUALITY_FULL = 86
-LIVE_VIDEO_CODEC = "avc1-720"
+LIVE_VIDEO_CODEC = "avc1-1080"
 
 
 def b64e(data: bytes) -> str:
@@ -177,17 +177,17 @@ def transcode_live_video(video: bytes) -> bytes:
             "-profile:v",
             "baseline",
             "-level",
-            "3.1",
+            "4.0",
             "-vf",
-            "scale='min(720,iw)':-2",
+            "scale='min(1080,iw)':-2",
             "-preset",
             "veryfast",
             "-crf",
-            "30",
+            "28",
             "-c:a",
             "aac",
             "-b:a",
-            "64k",
+            "96k",
             "-ac",
             "2",
             "-movflags",
@@ -343,21 +343,9 @@ def process_file(item: dict, key: bytes, existing: dict | None) -> dict:
 
 
 def upgrade_existing_live_videos(meta: dict | None, key: bytes) -> None:
-    if not meta:
-        return
-    for photo in meta.get("photos") or []:
-        if not photo.get("live") or not photo.get("video"):
-            continue
-        if photo.get("videoCodec") == LIVE_VIDEO_CODEC:
-            continue
-        part = photo["video"]
-        path = PHOTOS_DIR / part["file"]
-        if not path.is_file():
-            continue
-        print(f"  转码实况 {photo.get('id')} 为手机可播放格式…")
-        plain = decrypt_bytes(key, b64d(part["iv"]), path.read_bytes())
-        photo["video"] = write_encrypted(path, key, transcode_live_video(plain))
-        photo["videoCodec"] = LIVE_VIDEO_CODEC
+    # Existing live.bin files are already compressed derivatives. Re-encoding them
+    # cannot restore detail, so codec changes must refresh from the album source.
+    return
 
 
 def cleanup_removed(keep_ids: set[str]) -> None:
