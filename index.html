@@ -934,6 +934,30 @@
       letter-spacing: 0.06em;
     }
 
+    .photo-live-progress {
+      width: min(280px, 78vw);
+    }
+
+    .photo-live-progress[hidden] {
+      display: none;
+    }
+
+    .photo-live-progress-track {
+      height: 6px;
+      border-radius: 999px;
+      overflow: hidden;
+      background: rgba(246, 213, 216, 0.22);
+      box-shadow: inset 0 0 0 1px rgba(246, 213, 216, 0.18);
+    }
+
+    .photo-live-progress-fill {
+      width: 0%;
+      height: 100%;
+      border-radius: inherit;
+      background: linear-gradient(90deg, #f0b7be, #c45b6a);
+      transition: width 0.16s ease;
+    }
+
     .photo-lightbox-hint {
       margin: 0;
       color: rgba(246, 213, 216, 0.78);
@@ -1111,6 +1135,11 @@
       <div class="photo-lightbox-bar">
         <span id="photoLbMeta"></span>
         <button class="btn btn-sm" type="button" id="photoLbLive" hidden>播放实况</button>
+      </div>
+      <div class="photo-live-progress" id="photoLbLiveProgress" hidden>
+        <div class="photo-live-progress-track" id="photoLbLiveProgressTrack" role="progressbar" aria-label="实况加载进度" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0">
+          <div class="photo-live-progress-fill" id="photoLbLiveProgressFill"></div>
+        </div>
       </div>
       <p class="photo-lightbox-hint" id="photoLbHint">左右滑动翻页，点击空白处关闭</p>
     </div>
@@ -1992,7 +2021,7 @@
           if (hit) return hit;
           const res = await fetch(url);
           if (res.ok) {
-            try { await cache.put(url, res.clone()); } catch (_) {}
+            cache.put(url, res.clone()).catch(() => {});
           }
           return res;
         } catch (_) {}
@@ -2184,6 +2213,7 @@
       liveBtn.hidden = !photo.live;
       liveBtn.disabled = false;
       liveBtn.textContent = "播放实况";
+      hideLiveProgress();
       img.alt = formatPhotoDate(photo.takenAt) || "恋爱照片";
       document.getElementById("photoLbMeta").textContent =
         (photoState.index + 1) + " / " + photos.length +
@@ -2254,6 +2284,7 @@
       photoState.focusId = "";
       const video = document.getElementById("photoLbVideo");
       video.pause();
+      hideLiveProgress();
       box.classList.remove("open");
       box.hidden = true;
       unlockPageScroll();
@@ -2298,6 +2329,27 @@
       }
     }
 
+    function setLiveProgress(ratio) {
+      const wrap = document.getElementById("photoLbLiveProgress");
+      const fill = document.getElementById("photoLbLiveProgressFill");
+      const track = document.getElementById("photoLbLiveProgressTrack");
+      if (!wrap || !fill || !track) return;
+      const pct = Math.max(0, Math.min(100, Math.round((ratio || 0) * 100)));
+      wrap.hidden = false;
+      fill.style.width = pct + "%";
+      track.setAttribute("aria-valuenow", String(pct));
+    }
+
+    function hideLiveProgress() {
+      const wrap = document.getElementById("photoLbLiveProgress");
+      const fill = document.getElementById("photoLbLiveProgressFill");
+      const track = document.getElementById("photoLbLiveProgressTrack");
+      if (!wrap || !fill || !track) return;
+      wrap.hidden = true;
+      fill.style.width = "0%";
+      track.setAttribute("aria-valuenow", "0");
+    }
+
     async function playLiveVideo(url, token) {
       const video = document.getElementById("photoLbVideo");
       const liveBtn = document.getElementById("photoLbLive");
@@ -2334,13 +2386,15 @@
         let url = photoState.urls.get(cacheKey);
         if (!url) {
           liveBtn.disabled = true;
-          liveBtn.textContent = "正在准备实况…";
+          liveBtn.textContent = "正在准备实况";
+          setLiveProgress(0);
           url = await getPhotoUrl(photo, "video", (ratio) => {
             if (token !== photoState.liveToken) return;
-            liveBtn.textContent = "正在准备实况 " + Math.round(ratio * 100) + "%";
+            setLiveProgress(ratio);
           });
           if (token !== photoState.liveToken) return;
         }
+        hideLiveProgress();
         liveBtn.textContent = "播放实况";
         await playLiveVideo(url, token);
       } catch (_) {
@@ -2355,6 +2409,7 @@
       } finally {
         if (token === photoState.liveToken) {
           liveBtn.disabled = false;
+          hideLiveProgress();
           if (liveBtn.textContent.indexOf("正在准备实况") === 0) {
             liveBtn.textContent = "播放实况";
           }
@@ -2475,7 +2530,7 @@
       }
       const hit = lightboxDownTarget || e.target;
       lightboxDownTarget = null;
-      if (hit.closest && hit.closest("#photoLbImage, #photoLbVideo, #photoLbLive, #photoLbMeta, #photoLbHint, .photo-lightbox-bar")) return;
+      if (hit.closest && hit.closest("#photoLbImage, #photoLbVideo, #photoLbLive, #photoLbLiveProgress, #photoLbMeta, #photoLbHint, .photo-lightbox-bar")) return;
       closePhotoLightbox();
     });
     document.getElementById("photoLightbox").addEventListener("pointerdown", (e) => {

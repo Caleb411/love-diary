@@ -38,7 +38,7 @@ THUMB_MAX = 800
 FULL_MAX = 1600
 JPEG_QUALITY_THUMB = 82
 JPEG_QUALITY_FULL = 86
-LIVE_VIDEO_CODEC = "avc1-1080"
+LIVE_VIDEO_CODEC = "avc1-960"
 
 
 def b64e(data: bytes) -> str:
@@ -177,9 +177,9 @@ def transcode_live_video(video: bytes) -> bytes:
             "-profile:v",
             "baseline",
             "-level",
-            "4.0",
+            "3.1",
             "-vf",
-            "scale='min(1080,iw)':-2",
+            "scale='min(960,iw)':-2",
             "-preset",
             "veryfast",
             "-crf",
